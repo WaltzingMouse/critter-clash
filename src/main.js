@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createArena } from './arena.js';
 import { buildCritter, FLICKER } from './creatures.js';
 import { move } from './motion.js';
-import { createSim, KINDS, RULES } from './sim.js';
+import { createSim, KINDS, RULES, SIZE } from './sim.js';
 import { audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -152,6 +152,7 @@ function startFight() {
   clear();
   sim = createSim(mine, theirs);
   team = [critter(mine), critter(theirs)];
+  team.forEach((c) => c.root.scale.setScalar(SIZE));
   team[0].disc.visible = true;
   $('move').firstElementChild.textContent = LOOK[mine].move;
   drag.on = false;
@@ -200,6 +201,7 @@ function handle(e) {
       shake = Math.max(shake, e.big ? 0.45 : 0.16); freeze = e.big ? 0.09 : 0.035;
       if (e.big) wave(e.x, e.z, 2.4, 0xffffff, 0.3);
       say(e.big ? 'bigHit' : 'bonk'); break;
+    case 'shove': burst(e.x, 0.7, e.z, 0xffffff, 6, 3.5, 0.12); shake = Math.max(shake, 0.06); say('bonk'); break;
     case 'windup': wave(e.x, e.z, 2, col, 0.45, true); say('windup'); break;
     case 'fire': say('fire'); break;
     case 'roll': say('roll'); break;
@@ -353,10 +355,10 @@ function tick(real) {
     sync(sim.shots, () => new THREE.Mesh(fireGeo, fireMat), (m, s) => {
       // A fireball leaves from the wolf's open mouth, small, then swells and settles onto its path.
       const x = s.x + s.vx * (between - 1) / 60, z = s.z + s.vz * (between - 1) / 60, u = m.userData;
-      if (!u.from) { team[s.side].maw.getWorldPosition(v); u.from = new THREE.Vector3(v.x - x, v.y - 0.9, v.z - z); u.age = 0; } else u.age += dt;
+      if (!u.from) { team[s.side].maw.getWorldPosition(v); u.from = new THREE.Vector3(v.x - x, v.y - 0.77, v.z - z); u.age = 0; } else u.age += dt;
       const left = Math.exp(-u.age * 7);
       m.scale.setScalar((sim.f[s.side].big ? 1.45 : 1) * (1 - 0.65 * Math.exp(-u.age * 16)));
-      m.position.set(x + u.from.x * left, 0.9 + u.from.y * left, z + u.from.z * left);
+      m.position.set(x + u.from.x * left, 0.77 + u.from.y * left, z + u.from.z * left);
       if (frame % 2 && u.age > 0.05) burst(m.position.x, m.position.y, m.position.z, 0xff6a1f, 1, 0.8);
     });
     sync(sim.snacks, makeSnack, (m, s) => { m.position.set(s.x, 0.4 + Math.max(0, 1 - s.t / 0.5) ** 2 * 7, s.z); m.rotation.y = t * 2; });

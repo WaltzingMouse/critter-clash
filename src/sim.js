@@ -3,13 +3,14 @@
 export const KINDS = ['ember', 'boulder', 'riptide', 'scratch'];
 
 export const RULES = {
-  hp: 100,
+  hp: 140,
   arena: 12,
   ringEnd: 4.5,
   ringFrom: 16,
   ringTo: 50,
   ringBurn: 6,
-  appleCut: 2.5,  // seconds an apple takes off the wait
+  appleCut: 1.5,  // seconds an apple takes off your wait
+  rivalAppleCut: 2.5, // and off the rival's
   appleEvery: 4,
   gemFirst: 9,      // when the first glowing crystal falls
   gemEvery: 13,    // wait for the next one
@@ -18,18 +19,40 @@ export const RULES = {
 
 // every: how often the rival uses its move. cool: seconds between yours, so each creature is as good a pick as the others.
 const KIND = {
-  ember:   { speed: 5.14, range: 6.15, reach: 9.35, every: 4.1, cool: 6.4, windup: 0.47, hit: 4.69, bonk: 4.3 },
-  boulder: { speed: 5.02, range: 4.33, reach: 8.5, every: 4.17, cool: 6.3, windup: 0.6, hit: 9.88, bonk: 4.88 },
-  riptide: { speed: 5.13, range: 4.79, reach: 7.83, every: 4.2, cool: 6.6, windup: 0.66, hit: 11.58, bonk: 4.21 },
-  scratch: { speed: 5.27, range: 4.85, reach: 8.19, every: 4.25, cool: 4.6, windup: 0.33, hit: 9.84, bonk: 4.62 },
+  ember:   { speed: 5.14, range: 6.15, reach: 9.35, every: 4.6, cool: 6.3, windup: 0.47, hit: 4.69 },
+  boulder: { speed: 5.02, range: 4.33, reach: 8.5, every: 4.17, cool: 6, windup: 0.6, hit: 9.88 },
+  riptide: { speed: 5.13, range: 4.79, reach: 7.83, every: 4.2, cool: 6, windup: 0.66, hit: 10.6 },
+  scratch: { speed: 5.27, range: 4.85, reach: 8.19, every: 2.3, cool: 5, windup: 0.33, hit: 9.84 },
 };
+
+// How big the creatures are in a fight. Their drawings and their hit areas both use this.
+export const SIZE = 0.85;
+// Each body as a line from nose to rump with a thickness (tails don't count): [how far ahead of its middle, how far behind, thickness].
+const BODY = Object.fromEntries(Object.entries({
+  ember: [1, -0.8, 0.5], boulder: [0.15, -0.15, 1], riptide: [0.6, -2.1, 0.55], scratch: [0.6, -0.5, 0.5],
+}).map(([k, l]) => [k, l.map((v) => v * SIZE)]));
+// From a spot on the ground to the edge of a creature's body; below zero is inside it.
+function toBody(x, z, o) {
+  const [front, back, thick] = BODY[o.kind], s = Math.sin(o.face), c = Math.cos(o.face), dx = x - o.x, dz = z - o.z;
+  const along = clamp(dx * s + dz * c, back, front);
+  return Math.hypot(dx - s * along, dz - c * along) - thick;
+}
+// The gap between two bodies.
+function apart(a, b) {
+  let best = 99;
+  for (const [p, q] of [[a, b], [b, a]]) {
+    const [front, back, thick] = BODY[p.kind], s = Math.sin(p.face), c = Math.cos(p.face);
+    for (const u of [front, (front + back) / 2, back]) best = Math.min(best, toBody(p.x + s * u, p.z + c * u, q) - thick);
+  }
+  return best;
+}
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 const SLIDE = 21, DEEP = 2.8;
-// The burrow, in seconds: under the ground, stops moving (your chance to get clear), bursts out, back on its feet.
-const DIG = { under: 0.24, lock: 0.7, up: 0.94, end: 1.26, speed: 8.07, blast: 1.87 };
+// The burrow, in seconds: under the ground, stops moving (your chance to get clear), breaks the surface, is out and hits, back on its feet.
+const DIG = { under: 0.24, lock: 0.7, up: 0.86, out: 0.94, end: 1.26, speed: 8.07, blast: 0.85 };
 
 export function createSim(kindA, kindB, rng = Math.random) {
   const make = (kind, side) => ({
@@ -39,10 +62,11 @@ export function createSim(kindA, kindB, rng = Math.random) {
     vx: 0, vz: 0, kx: 0, kz: 0,
     hp: RULES.hp,
     state: 'idle', t: 0, dur: 0, move: '',
-    bonkCd: 0.6 + rng() * 0.8, spCd: 1.4 + rng() * 1.4, dodgeCd: 1, safe: 0,
+    bonkCd: 0.6 + rng() * 0.8, spCd: 1.4 + rng() * 1.4, safe: 0,
     strafe: rng() < 0.5 ? 1 : -1, strafeT: 1,
     ax: 0, az: 0, sx: 0, sz: 0, step: 0, landed: false,
-    dodgeIn: -1, burnT: 0, cue: false,
+    burnT: 0, cue: false,
+    push: 0,                       // seconds left of showing a shove
     gem: false, big: 0, again: 0,  // holding a crystal; this move is a supercharged one
     px: 0, py: 0, pz: 0,
   });
@@ -75,8 +99,15 @@ export function createSim(kindA, kindB, rng = Math.random) {
     return true;
   }
 
-  function threaten(foe, delay) {
-    if (foe.dodgeCd <= 0 && foe.state === 'idle' && rng() < 0.42) foe.dodgeIn = delay;
+  // Pokes do no damage and never stun: they only push. Shoving a rival out of the ring is what hurts it.
+  function shove(from, to, push) {
+    if (to.safe > 0 || to.state === 'ko' || S.winner >= 0) return;
+    const dx = to.x - from.x, dz = to.z - from.z, d = Math.hypot(dx, dz) || 1;
+    if (from.kind === 'scratch') push += 3; // two hands push harder than a bump
+    to.kx += (dx / d) * push;
+    to.kz += (dz / d) * push;
+    from.push = 0.34;
+    emit('shove', { side: to.side, x: to.x, z: to.z, by: from.kind });
   }
 
   function slide(f, o) {
@@ -84,7 +115,7 @@ export function createSim(kindA, kindB, rng = Math.random) {
     f.landed = false;
     const lead = Math.hypot(o.x - f.x, o.z - f.z) / SLIDE;
     f.face = Math.atan2(o.x + o.vx * lead * 0.7 - f.x, o.z + o.vz * lead * 0.7 - f.z);
-    threaten(o, 0.06); emit('slide', { side: f.side, x: f.x, z: f.z });
+    emit('slide', { side: f.side, x: f.x, z: f.z });
   }
 
   function startSpecial(f, o) {
@@ -95,12 +126,12 @@ export function createSim(kindA, kindB, rng = Math.random) {
     f.big = f.gem ? 1 : 0; f.gem = false; f.again = 0;
     if (f.big) emit('super', { side: f.side, x: f.x, z: f.z });
     f.face = Math.atan2(o.x - f.x, o.z - f.z);
-    if (f.kind === 'ember') { set(f, 'special', f.big ? 1.05 : 0.8); threaten(o, 0.22); }
-    if (f.kind === 'boulder') { set(f, 'special', f.big ? 1.75 : 1.15); threaten(o, 0.2); emit('roll', { side: f.side }); }
+    if (f.kind === 'ember') { set(f, 'special', f.big ? 1.05 : 0.8); }
+    if (f.kind === 'boulder') { set(f, 'special', f.big ? 1.75 : 1.15); emit('roll', { side: f.side }); }
     if (f.kind === 'riptide') {
       slide(f, o);
     }
-    if (f.kind === 'scratch') { set(f, 'special', DIG.end); threaten(o, DIG.lock + 0.04); emit('dig', { side: f.side, x: f.x, z: f.z }); }
+    if (f.kind === 'scratch') { set(f, 'special', DIG.end); emit('dig', { side: f.side, x: f.x, z: f.z }); }
   }
 
   function special(f, o, dt) {
@@ -130,7 +161,7 @@ export function createSim(kindA, kindB, rng = Math.random) {
         f.face = Math.atan2(f.vx - 2 * dot * nx, f.vz - 2 * dot * nz);
         emit('thud', { x: f.x, z: f.z });
       }
-      if (!f.landed && Math.hypot(o.x - f.x, o.z - f.z) < 1.85 && o.y < 1) {
+      if (!f.landed && toBody(f.x, f.z, o) < 1.05 && o.y < 1) {
         if (f.t < f.again) { /* rolling past, before swinging round for the second hit */ }
         else if (hurt(f, o, f.big === 2 ? f.k.hit * 0.8 : f.k.hit, f.big === 1 ? 9 : 15, true)) {
           if (f.big === 1) { f.big = 2; f.again = f.t + 0.45; } else { f.landed = true; f.t = Math.max(f.t, f.dur - 0.28); }
@@ -141,7 +172,8 @@ export function createSim(kindA, kindB, rng = Math.random) {
       const go = f.landed ? 0 : clamp((0.4 - f.t) / 0.06, 0, 1);
       f.vx = Math.sin(f.face) * SLIDE * go;
       f.vz = Math.cos(f.face) * SLIDE * go;
-      if (!f.landed && f.t < 0.42 && Math.hypot(o.x - f.x, o.z - f.z) < 1.9 && o.y < 1 && hurt(f, o, f.k.hit, 10, true)) {
+      const mouth = BODY.riptide[0];
+      if (!f.landed && f.t < 0.42 && toBody(f.x + Math.sin(f.face) * mouth, f.z + Math.cos(f.face) * mouth, o) < 0.75 && o.y < 1 && hurt(f, o, f.k.hit, 10, true)) {
         f.landed = true; f.t = Math.max(f.t, 0.36);
         emit('chomp', { side: f.side, x: o.x, z: o.z });
       }
@@ -149,8 +181,8 @@ export function createSim(kindA, kindB, rng = Math.random) {
       f.vx = f.vz = 0;
       if (f.t < DIG.under) f.y = -DEEP * (f.t / DIG.under) ** 2;
       else if (f.t < DIG.up) f.y = -DEEP;
-      else f.y = f.t < DIG.up + 0.08 ? -DEEP + (DEEP + 0.7) * (f.t - DIG.up) / 0.08 : 0.7 * (1 - ((f.t - DIG.up - 0.08) / (DIG.end - DIG.up - 0.08)) ** 2);
-      if (f.t < DIG.up) f.safe = 0.05;
+      else f.y = f.t < DIG.out ? -DEEP + (DEEP + 0.7) * (f.t - DIG.up) / (DIG.out - DIG.up) : 0.7 * (1 - ((f.t - DIG.out) / (DIG.end - DIG.out)) ** 2);
+      if (f.t < DIG.out) f.safe = 0.05;
       if (f.t >= DIG.under * 0.6 && f.t < DIG.lock) {
         const dx = o.x - f.x, dz = o.z - f.z, d = Math.hypot(dx, dz);
         if (d > 0.3) {
@@ -158,11 +190,17 @@ export function createSim(kindA, kindB, rng = Math.random) {
           const go = Math.min(DIG.speed, d * 9) * dt;
           f.x += Math.sin(f.face) * go; f.z += Math.cos(f.face) * go;
         }
-      } else if (f.t >= DIG.lock && f.step === 0) { f.step = 1; emit('rumble', { side: f.side, x: f.x, z: f.z }); }
-      if (f.t >= DIG.up && !f.landed) {
+      } else if (f.t >= DIG.lock && f.step === 0) { f.step = 1; f.sx = f.x; f.sz = f.z; emit('rumble', { side: f.side, x: f.x, z: f.z }); }
+      if (f.t >= DIG.up && f.step === 1) { f.step = 2; emit('erupt', { side: f.side, x: f.x, z: f.z }); }
+      // Who gets hit is decided by the spot it stopped at, so moving clear still works.
+      const caught = f.step === 2 && !f.landed && toBody(f.sx, f.sz, o) < DIG.blast + (f.big ? 0.75 : 0);
+      if (caught) { // springs up right against its rival, so the hit is seen to touch
+        const dx = o.x - f.x, dz = o.z - f.z, d = Math.hypot(dx, dz) || 1, go = clamp(toBody(f.x, f.z, o) - 0.35, 0, 12 * dt);
+        f.x += (dx / d) * go; f.z += (dz / d) * go;
+      }
+      if (f.t >= DIG.out && !f.landed) {
         f.landed = true; f.safe = 0;
-        emit('erupt', { side: f.side, x: f.x, z: f.z });
-        if (Math.hypot(o.x - f.x, o.z - f.z) < DIG.blast + (f.big ? 0.9 : 0)) hurt(f, o, f.k.hit * (f.big ? 1.45 : 1), 11, true);
+        if (caught) hurt(f, o, f.k.hit * (f.big ? 1.45 : 1), 11, true);
       }
     }
     if (f.kind === 'riptide' && f.big === 1 && f.t >= 0.56) { f.big = 2; slide(f, o); return; }
@@ -194,7 +232,7 @@ export function createSim(kindA, kindB, rng = Math.random) {
       f.face += clamp(wrap(look - f.face), -11 * dt, 11 * dt);
       if (g < 0.35 && !goal.held) S.goal = null;
       // Only stop to bonk if you're steering at the rival.
-      return { d, snack: null, busy: Math.hypot(goal.x - o.x, goal.z - o.z) > 1.8 };
+      return { d, snack: null, busy: toBody(goal.x, goal.z, o) > 0.9 };
     }
     let mx = 0, mz = 0, snack = null, best = 99;
     for (const s of S.snacks) {
@@ -233,28 +271,19 @@ export function createSim(kindA, kindB, rng = Math.random) {
 
   function fighter(f, o, dt) {
     f.t += dt;
-    f.bonkCd -= dt; f.spCd -= dt; f.dodgeCd -= dt; f.safe -= dt;
-    if (f.dodgeIn >= 0) {
-      f.dodgeIn -= dt;
-      if (f.dodgeIn < 0 && f.state === 'idle') {
-        const a = Math.atan2(o.x - f.x, o.z - f.z) + Math.PI / 2 * f.strafe;
-        const out = Math.hypot(f.x + Math.sin(a) * 2, f.z + Math.cos(a) * 2) > S.ring - 0.5 ? -1 : 1;
-        f.vx = Math.sin(a) * 11 * out; f.vz = Math.cos(a) * 11 * out;
-        f.safe = 0.34; f.dodgeCd = 2.6;
-        set(f, 'dodge', 0.28);
-        emit('dodge', { side: f.side, x: f.x, z: f.z });
-      }
-    }
+    f.bonkCd -= dt; f.spCd -= dt; f.safe -= dt; f.push -= dt;
+    // Your special comes first: pressing it breaks off a poke.
+    if (f.cue && f.spCd <= 0 && ((f.state === 'windup' && f.move === 'bonk') || f.state === 'lunge' || (f.state === 'recover' && f.dur < 0.2))) set(f, 'idle');
     switch (f.state) {
       case 'idle': {
         const { d, snack, busy } = steer(f, o, dt);
         if (o.state === 'ko') break;
-        if (f.cue) {
+        if (f.cue && f.spCd <= 0) {
           set(f, 'windup', 0.16, 'special');
           emit('windup', { side: f.side, x: f.x, z: f.z });
         } else if (!busy && f.bonkCd <= 0 && d < 2.7) {
           f.bonkCd = 1.7 + rng() * 0.8;
-          set(f, 'windup', 0.2, 'bonk');
+          set(f, 'windup', 0.08, 'bonk');
         } else if (f.side && !snack && f.spCd <= 0 && d < f.k.reach && d > 1.6) {
           set(f, 'windup', f.k.windup, 'special');
           emit('windup', { side: f.side, x: f.x, z: f.z });
@@ -270,15 +299,14 @@ export function createSim(kindA, kindB, rng = Math.random) {
         }
         break;
       case 'lunge':
-        if (!f.landed && o.y < 1 && Math.hypot(o.x - f.x, o.z - f.z) < 1.65) {
+        if (!f.landed && o.y < 1 && apart(f, o) < 0.2) {
           f.landed = true;
-          hurt(f, o, f.k.bonk, 8, false);
+          shove(f, o, 5);
           f.vx *= -0.35; f.vz *= -0.35;
         }
-        if (f.t >= f.dur) set(f, 'recover', 0.28);
+        if (f.t >= f.dur) set(f, 'recover', 0.1);
         break;
       case 'special': special(f, o, dt); break;
-      case 'dodge': if (f.t >= f.dur) set(f, 'idle'); break;
       case 'recover': case 'stun': case 'ko':
         f.vx *= Math.exp(-10 * dt); f.vz *= Math.exp(-10 * dt);
         if (f.state !== 'ko' && f.t >= f.dur) set(f, 'idle');
@@ -313,7 +341,7 @@ export function createSim(kindA, kindB, rng = Math.random) {
   S.release = () => { if (S.goal) S.goal.held = false; };
   S.use = () => {
     const f = S.f[0];
-    if (f.spCd > 0 || f.cue || f.state === 'special' || S.winner >= 0) return false;
+    if (f.spCd > 0.3 || f.cue || f.state === 'special' || S.winner >= 0) return false;
     f.cue = true;
     return true;
   };
@@ -339,7 +367,7 @@ export function createSim(kindA, kindB, rng = Math.random) {
     const nx = -(b.z - a.z) / d, nz = (b.x - a.x) / d, lim = S.ring - 1.2;
     let q = (mx * nx + mz * nz > 0 ? -1 : 1) * (3 + rng() * 2);
     for (let i = 0; i < 8 && Math.hypot(mx + nx * q, mz + nz * q) > lim; i++) q *= 0.8;
-    S.gem = { id: nextId++, x: mx + nx * q, z: mz + nz * q, t: 0, want: [false, rng() < 0.85] };
+    S.gem = { id: nextId++, x: mx + nx * q, z: mz + nz * q, t: 0, want: [false, rng() < 0.75] };
     emit('gem', { x: S.gem.x, z: S.gem.z });
   }
 
@@ -360,17 +388,25 @@ export function createSim(kindA, kindB, rng = Math.random) {
     if (rng() < 0.5) { fighter(a, b, dt); fighter(b, a, dt); } else { fighter(b, a, dt); fighter(a, b, dt); }
 
     if (Math.abs(a.y) < 0.8 && Math.abs(b.y) < 0.8) {
-      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 0.001, gap = 1.35 - d;
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 0.001, gap = Math.min(Math.max(-apart(a, b), 1.1 - d), 7 * dt);
       if (gap > 0) {
         a.x -= (dx / d) * gap / 2; a.z -= (dz / d) * gap / 2;
         b.x += (dx / d) * gap / 2; b.z += (dz / d) * gap / 2;
       }
     }
 
+    // Bumping into each other is a poke too, whichever way you're steering.
+    if (Math.abs(a.y) < 0.8 && Math.abs(b.y) < 0.8 && apart(a, b) < 0.08) {
+      for (const [f, o] of [[a, b], [b, a]].filter(([f, o]) => f.state === 'idle' && f.bonkCd <= 0 && o.state !== 'ko')) {
+        f.bonkCd = 1.7 + rng() * 0.8;
+        shove(f, o, 3);
+      }
+    }
+
     for (const s of S.shots) {
       s.life -= dt; s.x += s.vx * dt; s.z += s.vz * dt;
       const o = S.f[1 - s.side];
-      if (o.y < 1 && o.safe <= 0 && Math.hypot(o.x - s.x, o.z - s.z) < 1.0) {
+      if (o.y < 1 && o.safe <= 0 && toBody(s.x, s.z, o) < 0.3) {
         hurt({ x: s.x - s.vx, z: s.z - s.vz, kind: 'ember' }, o, KIND.ember.hit, 4.5, false);
         s.life = 0;
       }
@@ -384,7 +420,7 @@ export function createSim(kindA, kindB, rng = Math.random) {
       for (const f of S.f) {
         if (!s.eaten && f.state !== 'ko' && Math.abs(f.y) < 1 && Math.hypot(f.x - s.x, f.z - s.z) < 1.1) {
           s.eaten = true;
-          f.spCd = Math.max(0, f.spCd - RULES.appleCut);
+          f.spCd = Math.max(0, f.spCd - (f.side ? RULES.rivalAppleCut : RULES.appleCut));
           emit('eat', { side: f.side, x: s.x, z: s.z });
         }
       }
@@ -395,7 +431,7 @@ export function createSim(kindA, kindB, rng = Math.random) {
       S.gem.t += dt;
       const near = S.f.filter((f) => S.gem.t > 0.6 && f.state !== 'ko' && !f.gem && Math.abs(f.y) < 1)
         .map((f) => [Math.hypot(f.x - S.gem.x, f.z - S.gem.z), f]).filter(([d]) => d < 1.25).sort((p, q) => p[0] - q[0])[0];
-      if (near) { near[1].gem = true; emit('charge', { side: near[1].side, x: S.gem.x, z: S.gem.z }); }
+      if (near) { near[1].gem = true; near[1].spCd = 0; emit('charge', { side: near[1].side, x: S.gem.x, z: S.gem.z }); }
       if (near || S.gem.t > RULES.gemLasts) { S.gem = null; S.gemCd = RULES.gemEvery; }
     }
 

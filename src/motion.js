@@ -25,6 +25,9 @@ const GAIT = {
 const KEYS = ['low', 'fwd', 'pitch', 'roll', 'head', 'arm', 'rear', 'tuck', 'limp', 'jaw', 'crawl'];
 const SHOTS = [0.55, 0.3, 0.05], MANY = [0.73, 0.56, 0.39, 0.22, 0.05];
 
+// The rat pokes with its hands: true while both palms are out, shoving.
+const shoving = (f) => f.kind === 'scratch' && (f.state === 'lunge' || (f.push > 0 && (f.state === 'idle' || f.state === 'recover')));
+
 // What the body wants to do in each state. Everything eases toward this.
 function wish(c, f, p, lx) {
   const w = { low: 0, fwd: 0, pitch: 0, roll: 0, head: 0, arm: 0, rear: 0, tuck: 0, limp: 0, jaw: 0, crawl: 0 }, kind = c.kind;
@@ -63,8 +66,9 @@ function wish(c, f, p, lx) {
       }
       if (kind === 'boulder') Object.assign(w, { tuck: 1, low: 0.14 });
       if (kind === 'riptide') Object.assign(w, { arm: 1.3, fwd: 0.35, jaw: f.landed || f.t > 0.42 ? 0 : 1.5 });
-      if (kind === 'scratch') Object.assign(w, f.landed ? { pitch: -0.25, arm: -1.7, rear: 0.4 } : f.y > -2 ? { pitch: 1.5, arm: 1 } : { pitch: -0.5, arm: -1 });
+      if (kind === 'scratch') Object.assign(w, f.landed || f.t > 0.8 ? { pitch: -0.25, arm: -1.7, rear: 0.4 } : f.y > -2 ? { pitch: 1.5, arm: 1 } : { pitch: -0.5, arm: -1 });
   }
+  if (shoving(f)) Object.assign(w, { low: 0.02, fwd: 0.2, pitch: -0.02, head: -0.1, arm: 1, jaw: 0.3, crawl: 0 }); // up on its back legs, leaning into it
   return w;
 }
 
@@ -113,10 +117,12 @@ function sunk(p, thick, side, worst) {
 // k is how far we are between two fight steps (the screen redraws more often than the fight steps).
 export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
   const g = GAIT[c.kind], b = c.bones;
-  const x = f.px === undefined ? f.x : f.px + (f.x - f.px) * k;
-  const z = f.pz === undefined ? f.z : f.pz + (f.z - f.pz) * k;
-  const air = f.py === undefined ? f.y : f.py + (f.y - f.py) * k;
-  if (!c.m) c.m = { x, z, yaw: f.face, vx: 0, vz: 0, spin: 0, turn: 0, lean: 0, step: Math.random(), go: 0, look: 0, tail: 0, tailV: 0, hang: new THREE.Vector3(), hangV: new THREE.Vector3(), wake: Array(5).fill(f.face), q: Object.fromEntries(KEYS.map((n) => [n, 0])) };
+  // Everything below is measured in the creature's own size, so its feet still grip the ground when it is drawn smaller.
+  const size = c.root.scale.x, X0 = foe && foe.x / size, Z0 = foe && foe.z / size;
+  const x = (f.px === undefined ? f.x : f.px + (f.x - f.px) * k) / size;
+  const z = (f.pz === undefined ? f.z : f.pz + (f.z - f.pz) * k) / size;
+  const air = (f.py === undefined ? f.y : f.py + (f.y - f.py) * k) / size;
+  if (!c.m) c.m = { x, z, yaw: f.face, vx: 0, vz: 0, spin: 0, turn: 0, lean: 0, step: Math.random(), go: 0, look: 0, tail: 0, tailV: 0, swim: 0, hang: new THREE.Vector3(), hangV: new THREE.Vector3(), wake: Array(5).fill(f.face), q: Object.fromEntries(KEYS.map((n) => [n, 0])) };
   const m = c.m, q = m.q, p = f.dur ? Math.min(1, f.t / f.dur) : 0;
   const rolling = f.state === 'special' && f.kind === 'boulder';
   const sin = Math.cos(m.yaw), cos = Math.sin(m.yaw); // sideways and forward parts of the facing direction
@@ -129,7 +135,8 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     m.x = x; m.z = z;
     m.vx += (ux * sin - uz * cos - m.vx) * near(13, dt);
     m.vz += (ux * cos + uz * sin - m.vz) * near(13, dt);
-    m.yaw += turn((face ?? f.face) - m.yaw) * near(f.state === 'special' ? 22 : 11, dt);
+    const push = shoving(f);
+    m.yaw += turn((push && foe ? Math.atan2(X0 - x, Z0 - z) : face ?? f.face) - m.yaw) * near(f.state === 'special' || push ? 22 : 11, dt);
     m.turn += (turn(m.yaw - old) / dt - m.turn) * near(9, dt);
     m.lean += (clamp((m.vz - was) / dt * 0.012, -0.16, 0.16) - m.lean) * near(7, dt);
     const speed = Math.hypot(m.vx, m.vz) + Math.abs(m.turn) * 0.35;
@@ -139,10 +146,11 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     m.go += ((f.state === 'ko' ? 0 : smooth((speed - 0.12) / 1.1)) - m.go) * near(12, dt);
     m.rate = Math.min(2.7, (0.95 + speed * 0.27) * g.pace);
     m.step += m.rate * dt * Math.min(1, m.go * 3) * (1 + 0.15 * q.crawl);
-    const w = wish(c, f, p, m.vx), ease = near(f.state === 'lunge' ? 24 : f.state === 'ko' ? 7 : 13, dt);
-    for (const n of KEYS) q[n] += (w[n] - q[n]) * (n === 'crawl' ? Math.min(ease, near(9, dt)) : ease);
+    m.swim += dt * 1.7 * (1 - m.go); // the serpent's idle sway, added up bit by bit so a change of speed never makes it jump
+    const w = wish(c, f, p, m.vx), ease = near(f.state === 'lunge' || push ? 24 : f.state === 'ko' ? 7 : 13, dt);
+    for (const n of KEYS) q[n] += (w[n] - q[n]) * (n === 'crawl' ? Math.min(ease, near(push ? 20 : 9, dt)) : ease);
     let glance = Math.sin(t * 0.5 + c.seed) * 0.25;
-    if (foe) glance = turn(Math.atan2(foe.x - x, foe.z - z) - m.yaw);
+    if (foe) glance = turn(Math.atan2(X0 - x, Z0 - z) - m.yaw);
     m.look += (clamp(glance, -0.95, 0.95) * (f.state === 'ko' ? 0 : 1) - m.look) * near(7, dt);
     // The tail trails behind turns and settles like a soft spring.
     m.tailV += ((-m.turn * 0.09 - m.tail) * 90 - m.tailV * 11) * Math.min(dt, 0.03);
@@ -174,7 +182,7 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
   const bound = rat ? run * go * q.crawl : 0, stretch = Math.cos(beat - 2.8), rock = Math.sin(beat);
 
   // Body: low and level over the feet, leaning into turns and speed.
-  c.root.position.set(x, 0, z);
+  c.root.position.set(x * size, 0, z * size);
   c.root.rotation.y = m.yaw;
   E.set(m.spin + q.pitch * (1 - 0.6 * q.crawl) + (1.08 - 0.1 * bound) * q.crawl + Math.sin(beat * 2) * 0.05 * go * q.crawl * (1 - run) + bound * (0.1 * stretch - 0.09 * rock) + m.lean + 0.1 * wash - 0.07 * tall + Math.sin(beat * 2 + 0.6) * 0.022 * go + { ember: -0.3, boulder: -0.16, riptide: 0, scratch: -0.12 }[c.kind] * q.rear,
     Math.sin(beat) * g.sway * go * (1 - 0.7 * bound), q.roll - clamp(m.turn * 0.035, -0.16, 0.16) - Math.sin(beat) * g.sway * 0.7 * go * (1 - 0.7 * bound) + Math.sin(t * 0.9 + c.seed) * 0.012 * calm + shift * 0.045);
@@ -227,7 +235,7 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     set('head', q.head + nod + 0.5 * q.tuck - 0.3 * q.rear + 0.1 * own, m.look * 0.6 + 0.3 * own * Math.sin(t * 2.2), Math.sin(beat) * 0.07 * go + 0.22 * own);
   } else if (c.kind === 'riptide') {
     // Slow S-curves travel down the body; the neck stays poised and stretches out flat to strike.
-    const amp = (0.13 + 0.17 * go) * (1 - 0.75 * clamp(q.arm, 0, 1)) * (1 - q.limp), wave = beat + t * 1.7 * calm;
+    const amp = (0.13 + 0.17 * go) * (1 - 0.75 * clamp(q.arm, 0, 1)) * (1 - q.limp), wave = beat + m.swim;
     const S = (lag) => Math.sin(wave - lag) * amp, bent = (i) => clamp(turn(m.wake[i] - (i ? m.wake[i - 1] : m.yaw)), -0.6, 0.6) + q.limp * [0.3, 0.25, -0.4, -0.5, -0.4][i];
     const back = Math.max(0, -q.arm), out = Math.max(0, q.arm), rise = q.rear;
     set('neck1', -0.16 * own + 0.06 * go - 0.55 * back + 0.42 * out - 0.12 * rise + 0.5 * q.limp + breathe * 0.02, m.look * 0.3 - S(-1.2) * 0.8 + Math.sin(t * 2.6) * 0.2 * rise);
@@ -243,9 +251,9 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     // Its whole back bends: chest, neck and head each take a share, one a little after the other.
     const low = q.crawl, up = 1 - low, puff = Math.sin(t * 3.6 + c.seed), sniff = Math.sin(t * 15) * (0.012 + 0.035 * tall) * calm;
     const peek = dart(t * 0.8, c.seed) * rest * (1 - wash), peek2 = dart(t * 0.8 - 0.12, c.seed) * rest * (1 - wash), tilt = dart(t * 0.55 + 5, c.seed + 9) * rest;
-    const rub = Math.sin(t * 13), hit = f.state === 'lunge' ? 1 : 0, reach = Math.max(0, q.arm), draw = Math.max(0, -q.arm);
+    const rub = Math.sin(t * 13), reach = Math.max(0, q.arm), draw = Math.max(0, -q.arm);
     b.chest.scale.setScalar(1 + 0.014 * puff);
-    set('chest', -0.12 * low + bound * (0.06 - 0.24 * stretch) + 0.2 * go * up + 0.06 * rest + q.head * 0.3 + 0.2 * reach - 0.18 * q.rear + puff * 0.022 - 0.2 * tall + 0.08 * wash, m.look * 0.25 + 0.16 * peek2 - Math.sin(beat) * 0.12 * go - 0.35 * reach * hit, Math.sin(t * 0.75 + c.seed - 0.5) * 0.05 * calm + 0.03 * rub * wash);
+    set('chest', -0.12 * low + bound * (0.06 - 0.24 * stretch) + 0.2 * go * up + 0.06 * rest + q.head * 0.3 + 0.2 * reach - 0.18 * q.rear + puff * 0.022 - 0.2 * tall + 0.08 * wash, m.look * 0.25 + 0.16 * peek2 - Math.sin(beat) * 0.12 * go, Math.sin(t * 0.75 + c.seed - 0.5) * 0.05 * calm + 0.03 * rub * wash);
     set('neck', -0.36 * low + bound * (0.1 * stretch + 0.05 * rock) - 0.06 * go * up + q.head * 0.15 + 0.12 * reach - 0.24 * tall + 0.12 * wash - puff * 0.015 + Math.sin(beat * 2 - 0.5) * 0.05 * go, m.look * 0.3 + 0.3 * peek2 + Math.sin(beat) * 0.06 * go, 0.12 * tilt);
     set('head', q.head * 0.4 - 0.12 * go * up - 0.5 * low - 0.15 * q.rear + sniff + bound * (0.08 * stretch + 0.04 * rock) + 0.12 * tall + 0.12 * wash + 0.06 * rub * wash - 0.1 * peek * peek + Math.sin(beat * 2 - 1.1) * 0.06 * go, m.look * 0.4 + 0.42 * peek + Math.sin(beat) * 0.05 * go, 0.2 * tilt + 0.1 * wash * Math.sin(t * 6.5) + cheer * 0.1);
     for (let i = 0; i < 5; i++) set('tail' + (i + 1), [0.1 * go - (0.95 + 0.12 * bound * stretch) * low, 0.02 * go + 0.1 * bound * rock, 0, -0.05, -0.08][i] + (0.05 + 0.015 * i) * Math.sin(t * 1.5 - i * 0.6),
@@ -286,8 +294,8 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
       const part = () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() });
       arm.limb = { upper: part(), lower: part(), pole: new THREE.Vector3(), l1: claw.position.length(), l2: hand.position.length(), dir1: claw.position.clone().normalize(), dir2: hand.position.clone().normalize() };
     }
-    const both = f.state === 'special' || (f.state === 'windup' && f.move === 'special'), dig = f.state === 'windup' && f.move === 'special' ? p < 1 ? 1 : 0 : 0;
-    const jab = clamp(q.arm, 0, 1.2) * (both || s > 0 ? 1 : 0.2) * (1 - dig), cock = clamp(-q.arm, 0, 1) * (both || s > 0 ? 1 : 0.25) * (1 - dig), limp = q.limp;
+    const special = f.state === 'special' || (f.state === 'windup' && f.move === 'special'), dig = f.state === 'windup' && f.move === 'special' ? p < 1 ? 1 : 0 : 0;
+    const jab = clamp(q.arm, 0, 1.2) * (1 - dig), cock = clamp(-q.arm, 0, 1) * (1 - dig), limp = q.limp;
     const w = wash, a = t * 5.2 + s * 0.5, fuss = own * 0.035, slow = t * 1.6 + c.seed + s * 1.1, pump = Math.sin(beat + 0.4) * s * go;
     // Place of the wrist, which way the elbow points, then the hand's pitch, inward turn, and the curl of the fingers.
     const g = [foe ? 0.2 : 0.17, foe ? 1.2 : 1.17, foe ? 0.47 : 0.42, 0.5, -0.6, -0.7, foe ? 0.85 : 1.1, 0.35, 0.5];
@@ -296,8 +304,9 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     g[6] += 0.1 * Math.sin(slow - 0.9) * calm; g[8] += 0.14 * Math.sin(slow * 1.3 - 1.4) * calm;
     to(0.8 * go, 0.24, 1.14 + 0.07 * pump, 0.36 + 0.24 * pump, 0.5, -0.5, -0.8, 0.75 - 0.4 * pump, 0.2, 0.45);
     if (dig) { const r = t * 26 + s * 1.57; to(1, 0.17, 1.02 + 0.13 * Math.sin(r), 0.6 + 0.17 * Math.cos(r), 0.7, 0.2, -0.7, 0.9 + 0.5 * Math.cos(r), 0.1, 0.35); }
-    to(jab, 0.1, 1.36, 0.92, 0.6, -0.8, -0.1, 0.05, 0.1, -0.15);
-    to(cock, 0.46, 1.42, 0.3, 0.8, -0.3, -0.6, -0.7, -0.1, 0.1);
+    if (special) { to(jab, 0.1, 1.36, 0.92, 0.6, -0.8, -0.1, 0.05, 0.1, -0.15); to(cock, 0.46, 1.42, 0.3, 0.8, -0.3, -0.6, -0.7, -0.1, 0.1); }
+    // A shove: both hands draw in to the chest, then push straight out, palms forward and fingers up.
+    else { to(jab, 0.19, 1.42, 0.98, 0.8, -0.6, -0.1, -1.6, 0.05, -0.1); to(cock, 0.24, 1.24, 0.34, 0.9, -0.4, -0.5, -1.0, 0.1, 0.05); }
     to(q.rear, 0.5, 1.64 + 0.11 * Math.sin(t * 8 + s * 1.5), 0.5, 0.9, -0.5, 0, -0.75 + 0.3 * Math.sin(t * 8 + s * 1.5 - 0.8), -0.2, 0.1);
     to(limp, 0.3, 1.0, 0.44, 0.6, -0.3, -0.6, 0.9, 0.2, 0.55);
     G.set(g[0] * s, g[1] - 1.02, g[2] + 0.1).applyMatrix4(chest);
@@ -311,7 +320,7 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     }
     if (w > 0.001) G.lerp(SPOT.applyMatrix4(b.head.userData.rel), w), to(w, g[0], g[1], g[2], 0.8, -0.8, 0.1, -0.35, 0.3, 0.12 + 0.12 * Math.sin(a - 0.7));
     if (!arm.at) { arm.at = G.clone(); arm.speed = new THREE.Vector3(); arm.turn = [g[6], g[7], g[8]]; }
-    const quick = Math.max(f.state === 'lunge' || f.state === 'special' ? 1 : 0, dig), step = Math.min(dt, 0.03);
+    const quick = Math.max(shoving(f) || f.state === 'special' ? 1 : 0, dig), step = Math.min(dt, 0.03);
     arm.speed.addScaledVector(A.copy(G).sub(arm.at), mix(150, 800, quick) * step).multiplyScalar(1 / (1 + mix(17, 44, quick) * step));
     arm.at.addScaledVector(arm.speed, step);
     if (dt > 0) [6, 7, 8].forEach((k, i) => { arm.turn[i] += (g[k] - arm.turn[i]) * near(mix(i > 1 ? 7 : 10, 26, quick), dt); });
