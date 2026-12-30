@@ -7,12 +7,13 @@
 <style>
 @font-face { font-family: Lilita; src: url(data:font/woff2;base64,/*FONT*/) format('woff2'); }
 * { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; overflow: hidden; background: #3b4564; font-family: Lilita, sans-serif; color: #fff8e8; user-select: none; }
+html, body { height: 100%; overflow: hidden; background: #5b3f86; font-family: Lilita, sans-serif; color: #fff8e8; user-select: none; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .ui { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 3px 0 rgba(40,24,48,.45); }
 .hide { opacity: 0 !important; visibility: hidden; }
 #title, #pick, #fight, #end { transition: opacity .3s; }
-#title h1 { position: absolute; top: 9vh; width: 100%; text-align: center; font-weight: 400; font-size: clamp(48px, 11vw, 132px); }
+#title { --big: clamp(48px, min(11vw, 20vh), 132px); }
+#title h1 { position: absolute; top: 9vh; width: 100%; text-align: center; font-weight: 400; font-size: var(--big); line-height: 1.2; }
 #play { position: absolute; bottom: 9vh; left: 50%; translate: -50% 0; font-size: clamp(28px, 4vw, 44px); padding: .4em 1.6em .45em; background: #ffd35c; }
 #pick h1 { position: absolute; top: 5vh; width: 100%; text-align: center; font-weight: 400; font-size: clamp(30px, 6.5vw, 68px); }
 #names button { position: absolute; transform: translateX(-50%); }
@@ -31,13 +32,23 @@ button:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
 #move { position: absolute; bottom: 4vh; left: 50%; translate: -50% 0; font-size: clamp(20px, 3vw, 32px); white-space: nowrap;
   background: linear-gradient(90deg, #ffd35c var(--p, 100%), #cdbfae var(--p, 100%)); }
 #move.wait { box-shadow: 0 2px 0 rgba(58,36,64,.55); }
+#move.zip { background: linear-gradient(90deg, #ff8a3c, #ffd35c var(--p, 100%), #cdbfae var(--p, 100%)); animation: zip .5s ease-in-out infinite alternate; }
+@keyframes zip { from { box-shadow: 0 5px 0 rgba(58,36,64,.55), 0 0 8px #ffb52e; } to { box-shadow: 0 5px 0 rgba(58,36,64,.55), 0 0 28px 5px #ffb52e; } }
 #move kbd { font: inherit; font-size: .55em; vertical-align: middle; margin-left: .4em; padding: .25em .6em; border-radius: 8px; background: rgba(58,36,64,.16); }
 #move.gem { background: linear-gradient(90deg, #ff8fc4, #ffd35c, #7dffc0, #6fd0ff, #c59bff, #ff8fc4) 0 0 / 200% 100%; animation: shine 2s linear infinite; box-shadow: 0 5px 0 rgba(58,36,64,.55), 0 0 26px #fff6; }
 @keyframes shine { to { background-position: -200% 0; } }
 #move.hit { animation: hit .25s; }
 @keyframes hit { 40% { scale: 1.12; } }
-#hint kbd { font: inherit; color: #3a2440; background: #fff3d6; border-radius: 7px; padding: .05em .45em; margin: 0 2px; text-shadow: none; }
-#hint { position: absolute; bottom: calc(4vh + 78px); width: 100%; text-align: center; font-size: clamp(17px, 2.2vw, 24px); }
+#how { position: absolute; top: calc(9vh + var(--big) * 1.2 + 1.2vh); left: 50%; translate: -50% 0; display: flex; gap: clamp(8px, 1.4vw, 18px); font-size: clamp(14px, 1.6vw, 20px); white-space: nowrap; }
+#how div { display: flex; align-items: center; gap: .6em; padding: .45em 1em .5em .8em; border-radius: 18px; background: rgba(40,24,48,.62); text-shadow: none; line-height: 1.2; }
+#how b { display: block; font-weight: 400; color: #ffd35c; }
+#how svg { width: 2.3em; height: 2.3em; flex: none; }
+#how .keys { display: grid; grid-template-columns: repeat(3, 1.35em); gap: 2px; }
+#how kbd { font: inherit; font-size: .8em; line-height: 1.4; text-align: center; color: #3a2440; background: #fff3d6; border-radius: 5px; }
+#how kbd:first-child { grid-column: 2; } #how kbd:nth-child(n+2) { grid-row: 2; }
+#how .touch { display: none; }
+@media (hover: none) and (pointer: coarse) { #how .desk { display: none; } #how .touch { display: block; } }
+@media (orientation: portrait) { #how { top: auto; bottom: calc(9vh + clamp(74px, 9vw, 108px)); flex-direction: column; gap: 6px; } #how div { padding-block: .3em .35em; } }
 #big { position: absolute; top: 15%; width: 100%; text-align: center; font-size: clamp(42px, 9vw, 100px); opacity: 0; }
 #big.pop { animation: pop .8s; }
 @keyframes pop { 0% { opacity: 0; transform: scale(2); } 25%, 70% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(.9); } }
@@ -48,12 +59,17 @@ button:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
 </head>
 <body>
 <canvas id="c"></canvas>
-<div class="ui" id="title"><h1>Critter Clash</h1><button id="play">Play</button></div>
+<div class="ui" id="title"><h1>Critter Clash</h1>
+  <div id="how">
+    <div><span class="keys desk"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><svg class="touch" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="15" fill="none" stroke="#fff3d6" stroke-width="3"/><circle cx="20" cy="20" r="7" fill="#fff3d6"/></svg><span><b>Move</b><span class="desk">or drag the mouse</span><span class="touch">drag your finger</span></span></div>
+    <div><svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="mg" x1=".75" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="#ff4a5c"/><stop offset=".5" stop-color="#ff9a1f"/><stop offset="1" stop-color="#ffc81e"/></linearGradient></defs><path d="M21 9C31 8 36 16 33 25C30 34 21 39 14 37C6 34 5 25 9 18C12 12 16 9 21 9Z" fill="url(#mg)"/><path d="M21 10L22 4" stroke="#7a5230" stroke-width="2.5" stroke-linecap="round"/><path d="M22 6C26 0 33 1 36 4C32 8 26 9 22 6Z" fill="#4fbf45"/><path d="M12 21C13 18 15 16 17 15" stroke="#fff4d8" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg><span><b>Mangoes</b>recharge faster</span></div>
+    <div><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M9 14L14 24L10 36L4 25Z" fill="#4fc8ff"/><path d="M31 14L36 25L30 36L26 24Z" fill="#b07bff"/><path d="M20 2L28 18L20 38L12 18Z" fill="#ff5fa8"/><path d="M20 2L20 38L12 18Z" fill="#ffc53d"/><path d="M20 2L20 20L12 18Z" fill="#fff0b8"/></svg><span><b>Crystals</b>supercharge you</span></div>
+  </div>
+  <button id="play">Play</button></div>
 <div class="ui hide" id="pick"><h1>Pick your critter</h1><div id="names"></div></div>
 <div class="ui hide" id="fight">
   <div class="bar" id="hp0"><b></b><i><s class="lag"></s><s class="now"></s></i></div>
   <div class="bar" id="hp1"><b></b><i><s class="lag"></s><s class="now"></s></i></div>
-  <div id="hint">Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> &nbsp;·&nbsp; apples recharge &nbsp;·&nbsp; crystals power you up</div>
   <button id="move"><span></span> <kbd>Space</kbd></button>
 </div>
 <div class="ui"><div id="big"></div></div>

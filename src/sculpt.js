@@ -7,8 +7,9 @@ import * as THREE from 'three';
 //   cut    scoops a hollow
 //   both   also makes the mirrored stroke on the other side
 //   heat   how hot each point burns, 0 to 1, for flames growing out of a skin
+//   sharp  draws the last section out to a fine point
 //   bone   which bone moves it (one name, or one per section); * becomes + or - for the two sides
-export function stroke(list, color, pts, radii, { s = [1, 1, 1], k = 0.12, paint = false, cut = false, both = false, heat = [0], bone = 'core' } = {}) {
+export function stroke(list, color, pts, radii, { s = [1, 1, 1], k = 0.12, paint = false, cut = false, both = false, heat = [0], sharp = false, bone = 'core' } = {}) {
   const cols = (Array.isArray(color) ? color : [color]).map((c) => new THREE.Color(c));
   const rad = Array.isArray(radii) ? radii : [radii];
   const at = (a, i) => a[Math.min(i, a.length - 1)];
@@ -18,7 +19,7 @@ export function stroke(list, color, pts, radii, { s = [1, 1, 1], k = 0.12, paint
       const a = pts[i], b = at(pts, i + 1);
       segs.push({ a: [a[0] * flip, a[1], a[2]], d: [(b[0] - a[0]) * flip, b[1] - a[1], b[2] - a[2]], ra: at(rad, i), rb: at(rad, i + 1), ca: at(cols, i), cb: at(cols, i + 1), ha: at(heat, i), hb: at(heat, i + 1), bone: at([].concat(bone), i).replace('*', flip > 0 ? '+' : '-') });
     }
-    list.push({ segs, s, k, paint, cut, hot: heat.some((h) => h > 0) });
+    list.push({ segs, s, k, paint, cut, sharp, hot: heat.some((h) => h > 0) });
   }
 }
 
@@ -88,6 +89,7 @@ export function sculpt(list, { cell = 0.04, rough = 0, bones = null, relief = nu
   }
 
   const joint = [], weight = [], pull = new Float32Array(bones ? bones.length : 0);
+  const points = solid.filter((q) => q.sharp);
   const burns = solid.some((q) => q.hot), heat = [];
   const pos = [], nor = [], col = [], glow = [], tri = [], vert = new Int32Array(nx * ny * nz).fill(-1), g = [0, 0, 0];
   const slope = (x, y, z) => {
@@ -143,6 +145,16 @@ export function sculpt(list, { cell = 0.04, rough = 0, bones = null, relief = nu
     const press = relief ? relief(x, y, z) : null, light = mottle * (press ? press[1] : 1);
     if (press) glow.push(press[2]);
     col.push(r * light, gr * light, b * light);
+    // Locks and flames end in a point finer than the clay itself could hold.
+    let own = null, off = cell * 0.7;
+    for (const q of points) { const d = Math.abs(reach({ s: q.s, segs: [q.segs[q.segs.length - 1]] }, x, y, z)); if (d < off) { off = d; own = q.segs[q.segs.length - 1]; } }
+    if (own) {
+      const s = own, len = s.d[0] ** 2 + s.d[1] ** 2 + s.d[2] ** 2, t = ((x - s.a[0]) * s.d[0] + (y - s.a[1]) * s.d[1] + (z - s.a[2]) * s.d[2]) / len;
+      if (t > 0.2) {
+        const u = Math.min(1, (t - 0.2) / (0.8 + s.rb / Math.sqrt(len))), much = 1 - off / (cell * 0.7), last = pos.length - 3;
+        [x, y, z].forEach((v, i) => { const mid = s.a[i] + s.d[i] * t; pos[last + i] = v + ((mid - v) * u * u + s.d[i] * 0.16 * u ** 4) * much; });
+      }
+    }
   }
   const quad = (a, b, c, d, flip) => { if (flip) tri.push(a, c, b, a, d, c); else tri.push(a, b, c, a, c, d); };
   for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {

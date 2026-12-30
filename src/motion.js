@@ -28,12 +28,22 @@ const SHOTS = [0.55, 0.3, 0.05], MANY = [0.73, 0.56, 0.39, 0.22, 0.05];
 // The rat pokes with its hands: true while both palms are out, shoving.
 const shoving = (f) => f.kind === 'scratch' && (f.state === 'lunge' || (f.push > 0 && (f.state === 'idle' || f.state === 'recover')));
 
+// How far the next fireball has swelled in the wolf's open mouth, from 0 to 1.
+export function brewing(f) {
+  if (f.kind !== 'ember') return 0;
+  if (f.state === 'windup' && f.move === 'special') return smooth(f.t / f.dur);
+  if (f.state !== 'special') return 0;
+  const list = f.big ? MANY : SHOTS, next = [...list].reverse().find((a) => a > f.t), last = list.find((a) => a <= f.t);
+  return next === undefined ? 0 : last === undefined ? 1 : smooth((f.t - last - 0.04) / (next - last - 0.04));
+}
+
 // What the body wants to do in each state. Everything eases toward this.
 function wish(c, f, p, lx) {
   const w = { low: 0, fwd: 0, pitch: 0, roll: 0, head: 0, arm: 0, rear: 0, tuck: 0, limp: 0, jaw: 0, crawl: 0 }, kind = c.kind;
-  // The rat stands up to look about and to fight, and drops to all fours to run. Charged with a crystal, it stays down, ready to go.
+  // The rat stands up to look about, and drops to all fours to run. It stays down through short stops (see m.down), so it never bobs
+  // up and down between steps. Charged with a crystal, it stays down, ready to go.
   if (kind === 'scratch' && f.state !== 'ko' && f.state !== 'party')
-    w.crawl = f.gem || ((f.state === 'idle' || f.state === 'dodge') && Math.hypot(c.m.vx, c.m.vz) > (c.m.q.crawl > 0.5 ? 0.7 : 1.5)) ? 1 : 0;
+    w.crawl = f.gem || c.m.down > 0 ? 1 : 0;
   switch (f.state) {
     case 'windup': Object.assign(w, { low: 0.24 * p, fwd: -0.2 * p, pitch: 0.05 * p, head: 0.25 * p, arm: -p, jaw: 0.5 * p });
       if (f.move === 'special') {
@@ -66,7 +76,7 @@ function wish(c, f, p, lx) {
       }
       if (kind === 'boulder') Object.assign(w, { tuck: 1, low: 0.14 });
       if (kind === 'riptide') Object.assign(w, { arm: 1.3, fwd: 0.35, jaw: f.landed || f.t > 0.42 ? 0 : 1.5 });
-      if (kind === 'scratch') Object.assign(w, f.landed || f.t > 0.8 ? { pitch: -0.25, arm: -1.7, rear: 0.4 } : f.y > -2 ? { pitch: 1.5, arm: 1 } : { pitch: -0.5, arm: -1 });
+      if (kind === 'scratch') Object.assign(w, f.landed || f.t > f.dur - 0.3 ? { pitch: -0.25, arm: -1.7, rear: 0.4 } : f.y > -2 ? { pitch: 1.5, arm: 1 } : { pitch: -0.5, arm: -1 });
   }
   if (shoving(f)) Object.assign(w, { low: 0.02, fwd: 0.2, pitch: -0.02, head: -0.1, arm: 1, jaw: 0.3, crawl: 0 }); // up on its back legs, leaning into it
   return w;
@@ -136,6 +146,7 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     m.vx += (ux * sin - uz * cos - m.vx) * near(13, dt);
     m.vz += (ux * cos + uz * sin - m.vz) * near(13, dt);
     const push = shoving(f);
+    m.down = Math.hypot(m.vx, m.vz) > (m.down > 0 ? 0.7 : 1.2) && f.state === 'idle' ? 1.1 : Math.max(0, (m.down || 0) - dt);
     m.yaw += turn((push && foe ? Math.atan2(X0 - x, Z0 - z) : face ?? f.face) - m.yaw) * near(f.state === 'special' || push ? 22 : 11, dt);
     m.turn += (turn(m.yaw - old) / dt - m.turn) * near(9, dt);
     m.lean += (clamp((m.vz - was) / dt * 0.012, -0.16, 0.16) - m.lean) * near(7, dt);
@@ -184,13 +195,13 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
   // Body: low and level over the feet, leaning into turns and speed.
   c.root.position.set(x * size, 0, z * size);
   c.root.rotation.y = m.yaw;
-  E.set(m.spin + q.pitch * (1 - 0.6 * q.crawl) + (1.08 - 0.1 * bound) * q.crawl + Math.sin(beat * 2) * 0.05 * go * q.crawl * (1 - run) + bound * (0.1 * stretch - 0.09 * rock) + m.lean + 0.1 * wash - 0.07 * tall + Math.sin(beat * 2 + 0.6) * 0.022 * go + { ember: -0.3, boulder: -0.16, riptide: 0, scratch: -0.12 }[c.kind] * q.rear,
+  E.set(m.spin + q.pitch * (1 - 0.6 * q.crawl) + (1.08 - 0.1 * bound) * q.crawl + Math.sin(beat * 2) * 0.05 * go * q.crawl * (1 - run) + bound * (0.065 * stretch - 0.055 * rock) + m.lean + 0.1 * wash - 0.07 * tall + Math.sin(beat * 2 + 0.6) * 0.022 * go + { ember: -0.3, boulder: -0.16, riptide: 0, scratch: -0.12 }[c.kind] * q.rear,
     Math.sin(beat) * g.sway * go * (1 - 0.7 * bound), q.roll - clamp(m.turn * 0.035, -0.16, 0.16) - Math.sin(beat) * g.sway * 0.7 * go * (1 - 0.7 * bound) + Math.sin(t * 0.9 + c.seed) * 0.012 * calm + shift * 0.045);
   c.body.quaternion.setFromEuler(E);
   A.set(0, g.mid, 0).applyQuaternion(c.body.quaternion);
   c.body.position.set(
     Math.sin(t * 0.9 + c.seed) * 0.025 * calm - shift * 0.05 + Math.sin(beat) * g.sway * 0.35 * go,
-    air + g.mid - q.low - g.dip * go - (g.sit || 0) * (1 - q.limp) + Math.sin(beat * 2) * 0.018 * go + bound * (0.05 + 0.035 * Math.cos(beat * 2 - 5.6)) + breathe * 0.012 * calm - 0.06 * q.rear - (0.27 - 0.03 * bound) * q.crawl + 0.05 * tall - 0.07 * wash - 0.03 * rest, q.fwd - (g.back || 0) - 0.2 * q.crawl,
+    air + g.mid - q.low - g.dip * go - (g.sit || 0) * (1 - q.limp) + Math.sin(beat * 2) * 0.018 * go + bound * (0.05 + 0.018 * Math.cos(beat * 2 - 5.6)) + breathe * 0.012 * calm - 0.06 * q.rear - (0.27 - 0.03 * bound) * q.crawl + 0.05 * tall - 0.07 * wash - 0.03 * rest, q.fwd - (g.back || 0) - 0.2 * q.crawl,
   ).sub(A);
   c.body.updateMatrix();
   INV.copy(c.body.matrix).invert();
@@ -227,10 +238,13 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     for (const n of ['+', '-']) { const [x, y, z] = m.ears[n]; set('ear' + n, x.at, y.at, z.at); set('tip' + n, x.tip, 0, z.tip); }
     const gape = clamp(Math.max(q.jaw * (1 - 0.45 * q.rear), 0.12 * own), 0, 1), fire = f.state === 'special' || (f.state === 'windup' && f.move === 'special');
     set('jaw', 0.85 * gape + 0.015 * breathe * calm, 0);
+    c.low.value = q.limp;
+    for (const [i, h] of c.halos.entries()) h.material.opacity = (0.42 + 0.035 * Math.sin(t * 7.3 + i * 2) + 0.03 * Math.sin(t * 11.9 + i) + 0.25 * (c.power || 0)) * (1 - 0.6 * q.limp);
     const lit = fire ? gape * (1 + 0.12 * Math.sin(t * 40)) : 0;
     c.maw.scale.set(0.001 + 0.112 * Math.min(1, lit * 1.6), 0.001 + 0.078 * lit, 0.001 + 0.2 * lit); c.maw.rotation.x = 0.42 * gape;
-    set('tail1', 0.12 * Math.sin(t * 1.7 + c.seed) - 0.25 * go + q.low * 0.8, m.tail + Math.sin(t * 2.3 + c.seed) * 0.16 * calm + Math.sin(beat + 0.8) * 0.2 * go + Math.sin(t * 9) * 0.4 * q.rear);
-    set('tail2', -0.12 * go + 0.1 * Math.sin(t * 2.4), m.tail * 0.9 + Math.sin(t * 2.3 + c.seed - 0.9) * 0.2 * calm + Math.sin(beat - 0.3) * 0.26 * go + Math.sin(t * 9 - 0.9) * 0.35 * q.rear);
+    const idle = calm * (1 - q.limp); // knocked out, the tail lies still
+    set('tail1', 0.12 * Math.sin(t * 1.7 + c.seed) * (1 - q.limp) - 0.25 * go + q.low * 0.8, m.tail + Math.sin(t * 2.3 + c.seed) * 0.16 * idle + Math.sin(beat + 0.8) * 0.2 * go + Math.sin(t * 9) * 0.4 * q.rear);
+    set('tail2', -0.12 * go + 0.1 * Math.sin(t * 2.4) * (1 - q.limp), m.tail * 0.9 + Math.sin(t * 2.3 + c.seed - 0.9) * 0.2 * idle + Math.sin(beat - 0.3) * 0.26 * go + Math.sin(t * 9 - 0.9) * 0.35 * q.rear);
   } else if (c.kind === 'boulder') {
     set('head', q.head + nod + 0.5 * q.tuck - 0.3 * q.rear + 0.1 * own, m.look * 0.6 + 0.3 * own * Math.sin(t * 2.2), Math.sin(beat) * 0.07 * go + 0.22 * own);
   } else if (c.kind === 'riptide') {
@@ -253,7 +267,7 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     const peek = dart(t * 0.8, c.seed) * rest * (1 - wash), peek2 = dart(t * 0.8 - 0.12, c.seed) * rest * (1 - wash), tilt = dart(t * 0.55 + 5, c.seed + 9) * rest;
     const rub = Math.sin(t * 13), reach = Math.max(0, q.arm), draw = Math.max(0, -q.arm);
     b.chest.scale.setScalar(1 + 0.014 * puff);
-    set('chest', -0.12 * low + bound * (0.06 - 0.24 * stretch) + 0.2 * go * up + 0.06 * rest + q.head * 0.3 + 0.2 * reach - 0.18 * q.rear + puff * 0.022 - 0.2 * tall + 0.08 * wash, m.look * 0.25 + 0.16 * peek2 - Math.sin(beat) * 0.12 * go, Math.sin(t * 0.75 + c.seed - 0.5) * 0.05 * calm + 0.03 * rub * wash);
+    set('chest', -0.12 * low + bound * (0.06 - 0.15 * stretch) + 0.2 * go * up + 0.06 * rest + q.head * 0.3 + 0.2 * reach - 0.18 * q.rear + puff * 0.022 - 0.2 * tall + 0.08 * wash, m.look * 0.25 + 0.16 * peek2 - Math.sin(beat) * 0.12 * go, Math.sin(t * 0.75 + c.seed - 0.5) * 0.05 * calm + 0.03 * rub * wash);
     set('neck', -0.36 * low + bound * (0.1 * stretch + 0.05 * rock) - 0.06 * go * up + q.head * 0.15 + 0.12 * reach - 0.24 * tall + 0.12 * wash - puff * 0.015 + Math.sin(beat * 2 - 0.5) * 0.05 * go, m.look * 0.3 + 0.3 * peek2 + Math.sin(beat) * 0.06 * go, 0.12 * tilt);
     set('head', q.head * 0.4 - 0.12 * go * up - 0.5 * low - 0.15 * q.rear + sniff + bound * (0.08 * stretch + 0.04 * rock) + 0.12 * tall + 0.12 * wash + 0.06 * rub * wash - 0.1 * peek * peek + Math.sin(beat * 2 - 1.1) * 0.06 * go, m.look * 0.4 + 0.42 * peek + Math.sin(beat) * 0.05 * go, 0.2 * tilt + 0.1 * wash * Math.sin(t * 6.5) + cheer * 0.1);
     for (let i = 0; i < 5; i++) set('tail' + (i + 1), [0.1 * go - (0.95 + 0.12 * bound * stretch) * low, 0.02 * go + 0.1 * bound * rock, 0, -0.05, -0.08][i] + (0.05 + 0.015 * i) * Math.sin(t * 1.5 - i * 0.6),
@@ -406,6 +420,13 @@ export function move(c, f, { dt, t, k = 1, foe = null, face = null }) {
     }
   });
 
+  // The tips of the tail's flames hang back along the path the tail has just swept.
+  if (c.kind === 'ember') {
+    c.bones.tail2.updateWorldMatrix(true, false);
+    D.set(0, 0.45, -0.5).applyMatrix4(c.bones.tail2.matrixWorld);
+    (m.lag ??= D.clone()).lerp(D, near(7, dt));
+    c.trail.value.copy(m.lag).sub(D).multiplyScalar(0.8).clampLength(0, 0.32);
+  }
   const blink = f.state === 'ko' ? 0.12 : (t + c.seed) % 3.4 < 0.12 ? 0.1 : 1;
   c.eyes.forEach((e) => { e.scale.y += (blink - e.scale.y) * near(40, dt); });
   c.flash = Math.max(0, c.flash - dt * 6);

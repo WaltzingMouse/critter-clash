@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { sculpt, stroke, tube } from './sculpt.js';
-import { feeler, finned, furry, scaly, sleek, stony, ratEye, reptileEye } from './surface.js';
+import { aura, burning, feeler, flames, finned, furry, scaly, sleek, stony, ratEye, reptileEye, wolfEye } from './surface.js';
 import { clumps, cobbles, scales } from './coat.js';
 
 // Four creatures, each sculpted as one smooth skin. Forward is +z, the ground is y = 0.
@@ -69,49 +69,50 @@ function earShell(side) {
 }
 
 const SHAPES = {
-  // Fire wolf: deep chest, tucked waist, long legs.
+  // Fire wolf: deep chest, tucked waist, strong legs on big paws, jaws of matching length.
   ember(add) {
-    const red = 0xc9421c, dark = 0x4a1a18, gold = 0xe8a050;
-    add(red, [[0, 1.0, 0.36], [0, 1.0, 0.12], [0, 1.0, -0.12], [0, 1.01, -0.36], [0, 1.02, -0.6]], [0.37, 0.315, 0.28, 0.268, 0.27], { s: [1.15, 1, 1], bone: ['core', 'core', 'hind', 'hind'] });
-    add(red, [[0, 0.88, 0.42]], 0.32, { k: 0.2 });
-    add(red, [[0, 1.12, 0.5], [0, 1.5, 0.8]], [0.32, 0.2], { k: 0.2, bone: 'neck' });
-    add(red, [[0, 1.62, 0.88]], 0.235, { bone: 'head' });
-    add([red, dark], [[0, 1.58, 1.02], [0, 1.5, 1.4]], [0.16, 0.095], { k: 0.12, bone: 'head' });
-    add(dark, [[0, 1.46, 0.98], [0, 1.4, 1.28]], [0.09, 0.055], { k: 0.04, bone: 'jaw' });
-    add(BLACK, [[0, 1.55, 1.48]], 0.055, { k: 0.03, bone: 'head' });
-    add([red, dark], [[0.06, 1.725, 1.07], [0.165, 1.765, 0.985]], [0.045, 0.036], { k: 0.09, both: true, bone: 'head' });
-    add([red, 0xd8743a], [[0.15, 1.56, 0.86], [0.23, 1.46, 0.68]], [0.14, 0.07], { k: 0.2, both: true, bone: 'head' });
-    add([red, dark], [[0.14, 1.79, 0.8], [0.19, 2.0, 0.74], [0.22, 2.2, 0.62]], [0.095, 0.075, 0.02], { k: 0.07, both: true, bone: ['ear*', 'tip*'] });
+    const red = 0xc9421c, deep = 0x8f2a18, dark = 0x4a1a18, gold = 0xeca052, warm = 0xe0703a;
+    add(red, [[0, 1.02, 0.36], [0, 1.02, 0.12], [0, 1.03, -0.12], [0, 1.03, -0.36], [0, 1.03, -0.58]], [0.345, 0.3, 0.262, 0.252, 0.262], { s: [1.12, 1, 1], bone: ['core', 'core', 'hind', 'hind'] });
+    add(red, [[0, 0.95, 0.44]], 0.3, { k: 0.2 });
+    add(red, [[0, 1.12, 0.5], [0, 1.5, 0.8]], [0.32, 0.215], { k: 0.2, bone: 'neck' });
+    add(red, [[0, 1.62, 0.88]], 0.245, { bone: 'head' });
+    // Muzzle and lower jaw end almost together: only the nose reaches past the chin.
+    add([red, 0xb8552c], [[0, 1.575, 1.0], [0, 1.52, 1.31]], [0.165, 0.095], { k: 0.11, bone: 'head' });
+    add([warm, gold], [[0.05, 1.5, 1.04], [0.043, 1.474, 1.28]], [0.088, 0.06], { k: 0.05, both: true, bone: 'head' });
+    add([warm, gold], [[0, 1.44, 0.96], [0, 1.385, 1.285]], [0.1, 0.066], { k: 0.035, bone: 'jaw' });
+    add(BLACK, [[-0.022, 1.56, 1.38], [0.022, 1.56, 1.38]], 0.048, { k: 0.025, bone: 'head' });
+    add(0x2a1014, [[0.012, 1.428, 1.36], [0.09, 1.434, 1.24], [0.15, 1.47, 1.03]], 0.014, { paint: true, k: 0.035, both: true });
+    // A heavy brow, low in the middle, so it always looks cross.
+    add([red, 0xa8361a, red], [[0.045, 1.685, 1.06], [0.125, 1.742, 1.045], [0.2, 1.79, 0.93]], [0.046, 0.046, 0.032], { k: 0.09, both: true, bone: 'head' });
+    add(0x4a1812, [[0.06, 1.69, 1.1], [0.13, 1.74, 1.07], [0.2, 1.785, 0.96]], [0.012, 0.022, 0.01], { paint: true, k: 0.06, both: true });
+    add([deep, 0x2c1013, 0x0e0507], [[0.135, 1.76, 0.77], [0.175, 1.93, 0.785], [0.2, 2.12, 0.78]], [0.135, 0.09, 0.022], { s: [1, 1, 1.35], k: 0.07, both: true, bone: ['ear*', 'tip*'] });
+    add(0x5a2218, [[0.15, 1.85, 0.875], [0.192, 2.0, 0.85]], [0.055, 0.02], { cut: true, both: true });
+    // Shaggy cheeks, chest and thighs: pointed locks that break up the outline.
+    const lock = (pts, wide, bone, tint = warm) => add([red, tint], pts, pts.map((_, i) => (i === pts.length - 1 ? 0.022 : wide * (1 - i * 0.18))), { k: 0.09, both: true, sharp: true, bone });
+    lock([[0.17, 1.58, 0.86], [0.25, 1.52, 0.72], [0.33, 1.43, 0.55]], 0.115, 'head');
+    lock([[0.15, 1.48, 0.86], [0.21, 1.38, 0.76], [0.26, 1.24, 0.64]], 0.105, 'head');
+    lock([[0.17, 1.3, 0.72], [0.24, 1.14, 0.7], [0.26, 0.96, 0.64]], 0.14, 'neck');
+    lock([[0.08, 1.2, 0.8], [0.1, 1.02, 0.84], [0.09, 0.84, 0.8]], 0.13, 'neck', gold);
+    lock([[0.23, 0.82, -0.66], [0.25, 0.7, -0.73], [0.255, 0.58, -0.78]], 0.1, 'up1*', deep);
     // Front leg: shoulder, elbow against the ribs, straight forearm, wrist, toes.
-    add([red, red, dark, dark, dark], [[0.18, 1.0, 0.46], [0.235, 0.68, 0.29], [0.245, 0.48, 0.33], [0.25, 0.25, 0.375], [0.25, 0.1, 0.43]], [0.2, 0.115, 0.088, 0.066, 0.06], { both: true, bone: ['up0*', 'low0*', 'low0*', 'can0*'] });
-    // Back leg: heavy thigh, knee forward, hock pointing back, then upright to the toes.
-    add([red, red, red, red, dark, dark], [[0.14, 1.0, -0.6], [0.2, 0.86, -0.54], [0.225, 0.7, -0.45], [0.235, 0.56, -0.62], [0.245, 0.4, -0.81], [0.25, 0.1, -0.76]], [0.25, 0.215, 0.15, 0.108, 0.062, 0.058], { k: 0.24, both: true, bone: ['up1*', 'up1*', 'low1*', 'low1*', 'can1*'] });
-    add(red, [[0, 1.1, -0.78], [0, 1.24, -1.12]], [0.13, 0.1], { bone: 'tail1' });
-    // Paws grow out of the legs: a small round pad, up on three toes.
+    add([red, red, deep, dark, dark], [[0.18, 1.0, 0.46], [0.235, 0.68, 0.29], [0.245, 0.48, 0.33], [0.25, 0.25, 0.375], [0.25, 0.1, 0.43]], [0.205, 0.145, 0.118, 0.088, 0.08], { both: true, bone: ['up0*', 'low0*', 'low0*', 'can0*'] });
+    // Back leg: heavy thigh, knee forward, narrowing to a hock that points back, then a lean shin sloping down to the toes.
+    add([red, red, red, deep], [[0.14, 1.0, -0.6], [0.2, 0.84, -0.545], [0.225, 0.64, -0.51], [0.235, 0.49, -0.69]], [0.25, 0.205, 0.148, 0.092], { k: 0.22, both: true, bone: ['up1*', 'up1*', 'low1*'] });
+    add([deep, dark, dark, dark], [[0.235, 0.49, -0.69], [0.245, 0.35, -0.85], [0.248, 0.22, -0.815], [0.25, 0.1, -0.765]], [0.092, 0.064, 0.056, 0.06], { k: 0.05, both: true, bone: ['low1*', 'can1*', 'can1*'] });
+    // A full wolf's brush that turns to fire: fur at the root, glowing hotter and hotter until the tip is all flame.
+    add([red, red, red, 0xc8401a], [[0, 1.1, -0.74], [0, 1.08, -1.02], [0, 1.14, -1.3], [0, 1.3, -1.56], [0, 1.5, -1.76], [0, 1.66, -1.86]], [0.095, 0.13, 0.16, 0.125, 0.06, 0.012], { k: 0.14, heat: [0, 0.08, 0.26, 0.42, 0.55, 0.6], bone: ['tail1', 'tail1', 'tail2'] });
+    // Big paws grow out of the legs: a round pad, up on three toes. The back ones are slimmer at the heel and longer in the toe.
     for (const [z, n] of [[0.43, 0], [-0.76, 1]]) {
-      add(dark, [[0.25, 0.085, z]], 0.064, { k: 0.06, both: true, bone: `foot${n}*` });
-      for (const x of [-0.064, 0, 0.064]) add(dark, [[0.25 + x * 0.6, 0.075, z + 0.02], [0.25 + x, 0.052, z + (x ? 0.095 : 0.12)]], [0.045, 0.046], { k: 0.022, both: true, bone: `foot${n}*` });
-      for (const x of [-0.033, 0.033]) add(0x220a0c, [[0.25 + x, 0.1, z + 0.08], [0.25 + x * 1.05, 0.04, z + 0.15]], 0.006, { paint: true, k: 0.035, both: true });
+      const far = n * 0.045;
+      add(dark, [[0.25, n ? 0.082 : 0.095, z + 0.01 + far]], n ? 0.076 : 0.088, { k: 0.06, both: true, bone: `foot${n}*` });
+      for (const x of [-0.08, 0, 0.08]) add(dark, [[0.25 + x * 0.65, 0.09, z + 0.03], [0.25 + x, 0.06, z + (x ? 0.125 : 0.155) + far]], [0.055, 0.057], { k: 0.022, both: true, bone: `foot${n}*` });
+      for (const x of [-0.041, 0.041]) add(0x1a0709, [[0.25 + x, 0.125, z + 0.1 + far], [0.25 + x * 1.05, 0.04, z + 0.19 + far]], 0.007, { paint: true, k: 0.035, both: true });
     }
-    // A soft ruff on the neck and chest.
-    for (const [x, y, z, dx, dy, dz, w, b] of [[0.2, 1.34, 0.68, 0.07, -0.18, -0.12, 0.13, 'neck'], [0.1, 1.2, 0.8, 0.02, -0.22, -0.02, 0.15, 'neck'], [0.12, 0.94, 0.66, 0, -0.18, -0.06, 0.15, 'core']])
-      add(red, [[x, y, z], [x + dx, y + dy, z + dz]], [w, w * 0.45], { k: 0.2, both: true, bone: b });
-    add(gold, [[0, 0.6, 0.6], [0, 0.68, -0.6]], [0.2, 0.1], { paint: true, k: 0.2 });
-    add(gold, [[0, 1.3, 0.95], [0, 0.9, 0.82]], [0.06, 0.12], { paint: true, k: 0.42 });
-    // Fire along the neck, back and tail. It grows out of the coat: cool and dark at the root, hottest at the tip.
-    const fire = (pts, wide, bone, both = false) => add(red, pts, [wide * 0.75, wide, wide * 0.62, 0.024], { k: 0.11, heat: [0, 0.42, 0.74, 1], bone, both });
-    fire([[0, 1.72, 0.76], [0, 1.95, 0.55], [0, 2.17, 0.5], [0, 2.52, 0.36]], 0.125, 'head');
-    fire([[0, 1.54, 0.56], [0, 1.79, 0.29], [0, 2.02, 0.2], [0, 2.38, 0.02]], 0.145, 'neck');
-    fire([[0, 1.24, 0.26], [0, 1.46, 0.05], [0, 1.72, -0.06], [0, 2.06, -0.27]], 0.14, 'core');
-    fire([[0, 1.18, 0], [0, 1.35, -0.24], [0, 1.5, -0.33], [0, 1.76, -0.52]], 0.11, 'core');
-    fire([[0, 1.18, -0.3], [0, 1.29, -0.5], [0, 1.38, -0.56], [0, 1.56, -0.7]], 0.075, 'hind');
-    fire([[0.1, 1.7, 0.72], [0.19, 1.88, 0.52], [0.21, 2.04, 0.45], [0.27, 2.28, 0.3]], 0.085, 'head', true);
-    fire([[0.14, 1.52, 0.62], [0.28, 1.69, 0.39], [0.31, 1.88, 0.29], [0.41, 2.18, 0.1]], 0.115, 'neck', true);
-    fire([[0.18, 1.24, 0.42], [0.3, 1.38, 0.2], [0.34, 1.58, 0.08], [0.45, 1.85, -0.1]], 0.115, 'core', true);
-    fire([[0.13, 1.16, 0.1], [0.21, 1.3, -0.08], [0.22, 1.42, -0.16], [0.29, 1.62, -0.3]], 0.08, 'core', true);
-    add(red, [[0, 1.2, -1.04], [0, 1.38, -1.32], [0, 1.68, -1.47], [0, 2.22, -1.72]], [0.11, 0.18, 0.13, 0.024], { k: 0.12, heat: [0, 0.4, 0.7, 1], bone: ['tail1', 'tail2', 'tail2'] });
-    fire([[0, 1.3, -1.22], [0, 1.4, -1.52], [0, 1.54, -1.72], [0, 1.74, -2.06]], 0.13, 'tail2');
-    fire([[0.05, 1.36, -1.26], [0.15, 1.54, -1.4], [0.18, 1.74, -1.44], [0.29, 2.02, -1.58]], 0.105, 'tail2', true);
+    add(gold, [[0, 0.66, 0.6], [0, 0.74, -0.6]], [0.18, 0.1], { paint: true, k: 0.2 });
+    add(gold, [[0, 1.32, 0.96], [0, 0.82, 0.8]], [0.1, 0.17], { paint: true, k: 0.3 });
+    // A warm ridge down the nape for the mane of fire to rise from (the fire itself is in FIRE below).
+    add(red, [[0, 1.7, 0.7], [0, 1.5, 0.48], [0, 1.24, 0.12]], [0.1, 0.13, 0.1], { k: 0.12, heat: [0.4, 0.55, 0.52], bone: ['head', 'neck'] });
+    add(red, [[0, 1.24, 0.12], [0, 1.23, -0.2], [0, 1.21, -0.52]], [0.1, 0.085, 0.07], { k: 0.12, heat: [0.52, 0.48, 0.16], bone: ['core', 'hind'] });
   },
   // One-eyed stone giant, worn smooth like a river boulder, with gold running through the stone.
   boulder(add) {
@@ -212,11 +213,11 @@ const SHAPES = {
 // How long the coat is, from 0 (bare) to 1. Muzzles and shins are short; noses, hands and tails are bare.
 const soft = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const FUR = {
-  ember: (x, y, z) => soft(0.3, 0.62, y) * (1 - soft(0.92, 1.12, z) * soft(1.3, 1.45, y)) * (1 - soft(1.74, 1.86, y)) * (1 - 0.5 * soft(1.45, 1.6, y)),
+  ember: (x, y, z) => soft(0.3, 0.62, y) * (1 - soft(0.88, 1.04, z) * soft(1.3, 1.42, y)) * (1 - soft(1.74, 1.86, y)) * (1 - 0.5 * soft(1.45, 1.6, y)),
 };
 // What is pressed into each skin. Few, large, rounded shapes that still read from across the arena.
 const RELIEF = {
-  ember: clumps({ wide: 0.2, long: 0.8, high: 0.004, comb: [0, -0.5, -0.86], length: FUR.ember }),
+  ember: clumps({ wide: 0.17, long: 0.42, high: 0.003, comb: [0, -0.5, -0.86], length: FUR.ember }),
   boulder: cobbles({ size: 0.36, high: 0.1, calm: (x, y, z) => soft(0.17, 0.32, Math.hypot(x, y - 1.42, z - 0.85)) }),
   stump: cobbles({ size: 0.2, high: 0.045 }),
 };
@@ -233,6 +234,18 @@ function eye3(parent, lit, x, y, z, w, h, turnY, tilt, slit) {
   part(e, ball, black, 0, 0, -0.03, w * 1.2, h * 1.35, 0.08);
   part(e, ball, lit, 0, 0, 0.02, w, h, 0.06);
   if (slit) part(e, ball, black, 0, 0, 0.065, 0.028, h * 0.9, 0.03);
+  parent.add(e);
+  return e;
+}
+
+// The wolf's eye: a burning iris with a dark pupil, under a heavy lid that slants down toward the nose.
+function emberEye(parent, lit, q) {
+  const e = new THREE.Group(), lid = mat(0x5a1c16, { side: THREE.DoubleSide }), size = 0.078;
+  e.position.set(q * 0.134, 1.672, 1.052); e.rotation.set(-0.1, q * 0.64, q * 0.36);
+  part(e, ball, black, 0, 0, -0.022, size * 1.2, size * 0.96, size * 0.75);
+  part(e, DOME, lit, 0, 0, 0, size, size * 0.78, size * 0.7).castShadow = false;
+  part(e, ball, new THREE.MeshBasicMaterial({ color: 0xffffff }), size * 0.3, size * 0.24, size * 0.62, size * 0.12).castShadow = false;
+  part(e, LID, lid, 0, size * 0.2, -0.004, size * 1.2, size * 0.8, size * 0.96).rotation.x = -0.1;
   parent.add(e);
   return e;
 }
@@ -264,14 +277,28 @@ function serpentEye(parent, x, y, z, size, turnY, tilt) {
 }
 
 // Skeletons. Spine bones: name, parent, pivot. Limbs: hip, knee, ankle, plus when each steps in a walk and a trot.
+// Where Ember burns: a mane from the ears to the shoulders, low flames down the back, and the tip of the tail.
+// Each is [bone, root, direction and height, half width]; those off the middle are mirrored.
+const FIRE = [
+  ['hind', [0.07, 1.25, -0.38], [0.04, 0.12, -0.14], 0.07], ['core', [0.08, 1.27, -0.2], [0.04, 0.13, -0.15], 0.08], ['core', [0.09, 1.28, -0.02], [0.05, 0.15, -0.16], 0.08], ['core', [0.1, 1.31, 0.15], [0.06, 0.17, -0.17], 0.09],
+  ['neck', [0.11, 1.42, 0.4], [0.07, 0.2, -0.17], 0.1], ['neck', [0.11, 1.57, 0.6], [0.07, 0.2, -0.15], 0.1],
+  ['tail1', [0, 1.21, -1.04], [0, 0.07, -0.13], 0.06], ['tail1', [0, 1.27, -1.19], [0, 0.1, -0.17], 0.08], ['tail1', [0.12, 1.19, -1.24], [0.02, 0.13, -0.24], 0.1],
+  ['tail2', [0.07, 1.1, -1.42], [0.01, 0.14, -0.34], 0.12], ['tail2', [0.07, 1.23, -1.63], [0.02, 0.16, -0.26], 0.11],
+  ['hind', [0, 1.24, -0.46], [0, 0.17, -0.2], 0.1], ['hind', [0, 1.24, -0.3], [0, 0.22, -0.22], 0.12], ['core', [0, 1.25, -0.12], [0, 0.27, -0.25], 0.14], ['core', [0, 1.27, 0.06], [0, 0.33, -0.28], 0.16],
+  ['core', [0.16, 1.32, 0.32], [0.09, 0.32, -0.28], 0.15], ['core', [0, 1.34, 0.25], [0, 0.42, -0.32], 0.19], ['neck', [0.15, 1.48, 0.52], [0.11, 0.37, -0.28], 0.16], ['neck', [0, 1.46, 0.43], [0, 0.5, -0.33], 0.21],
+  ['neck', [0, 1.38, 0.34], [0, 0.46, -0.32], 0.2], ['neck', [0, 1.59, 0.58], [0, 0.52, -0.3], 0.21], ['head', [0.11, 1.68, 0.67], [0.09, 0.34, -0.22], 0.14], ['head', [0, 1.72, 0.69], [0, 0.48, -0.25], 0.19], ['head', [0, 1.8, 0.78], [0, 0.36, -0.18], 0.15],
+  // Around the tail on every side, growing toward the tip, so the fur itself seems to catch fire.
+  ['tail2', [0, 1.27, -1.32], [0, 0.13, -0.2], 0.09], ['tail2', [0.13, 1.18, -1.4], [0.03, 0.16, -0.24], 0.1], ['tail2', [0, 1.35, -1.46], [0, 0.2, -0.26], 0.12], ['tail2', [0.1, 1.28, -1.54], [0.03, 0.24, -0.26], 0.12], ['tail2', [0, 1.18, -1.56], [0, 0.2, -0.28], 0.1],
+  ['tail2', [0.055, 1.4, -1.66], [0.02, 0.32, -0.27], 0.13], ['tail2', [0, 1.46, -1.64], [0, 0.36, -0.26], 0.15], ['tail2', [0, 1.46, -1.76], [0, 0.46, -0.3], 0.17], ['tail2', [0, 1.58, -1.8], [0, 0.4, -0.24], 0.13],
+];
 const RIG = {
   ember: {
     spine: [['core', null, [0, 1.0, 0.2]], ['hind', 'core', [0, 1.0, -0.2]], ['neck', 'core', [0, 1.15, 0.5]], ['head', 'neck', [0, 1.54, 0.82]], ['jaw', 'head', [0, 1.49, 0.98]],
-      ...[1, -1].flatMap((q) => { const n = q > 0 ? '+' : '-'; return [['ear' + n, 'head', [0.145 * q, 1.83, 0.79]], ['tip' + n, 'ear' + n, [0.19 * q, 2.0, 0.74]]]; }),
-      ['tail1', 'hind', [0, 1.1, -0.78]], ['tail2', 'tail1', [0, 1.4, -1.34]]],
+      ...[1, -1].flatMap((q) => { const n = q > 0 ? '+' : '-'; return [['ear' + n, 'head', [0.145 * q, 1.83, 0.79]], ['tip' + n, 'ear' + n, [0.18 * q, 1.93, 0.785]]]; }),
+      ['tail1', 'hind', [0, 1.1, -0.78]], ['tail2', 'tail1', [0, 1.13, -1.28]]],
     limbs: [
       { on: 'core', hip: [0.18, 1.0, 0.46], knee: [0.235, 0.68, 0.29], hock: [0.25, 0.25, 0.375], end: [0.25, 0.09, 0.43], pole: [0, 0, -1], walk: 0.25, trot: 0.5, fold: 1.0 },
-      { on: 'hind', hip: [0.16, 1.0, -0.58], knee: [0.225, 0.71, -0.41], hock: [0.245, 0.4, -0.81], end: [0.25, 0.09, -0.76], pole: [0, 0, 1], walk: 0, trot: 0, fold: 0.4, rise: 0.5 },
+      { on: 'hind', hip: [0.16, 1.0, -0.58], knee: [0.225, 0.63, -0.5], hock: [0.245, 0.345, -0.86], end: [0.25, 0.09, -0.76], pole: [0, 0, 1], walk: 0, trot: 0, fold: 0.4, rise: 0.5 },
     ],
   },
   boulder: {
@@ -351,15 +378,36 @@ export function buildCritter(kind) {
   }
 
   let maw = null;
+  const halos = [], low = { value: 0 }, trail = { value: new THREE.Vector3() }; // low: how far the fire has died down, trail: how far the tail's flames lag behind
   if (kind === 'ember') {
+    const fire = wrap(keep('flames', () => flames(FIRE.flatMap(([bone, at, way, wide]) => (at[0] ? [1, -1] : [1]).map((q) => [names.indexOf(bone), [at[0] * q, at[1], at[2]], [way[0] * q, way[1], way[2]], wide, bone.startsWith('tail') ? 1 : 0])))), burning(FLICKER, power, low, trail));
+    fire.castShadow = false; fire.renderOrder = 2;
     // Fire glowing in the open mouth, just before and as a fireball leaves it.
-    maw = carry('head', part(body, ball, new THREE.MeshBasicMaterial({ color: 0xffb02e }), 0, 1.425, 1.27, 0.001)); maw.castShadow = false;
-    for (const q of [-1, 1]) eyes.push(carry('head', eye3(body, lit, q * 0.128, 1.69, 1.045, 0.066, 0.03, q * 0.92, q * 0.42)));
-    // Short dark claws at the ends of the toes.
-    const horn = mat(0x2a1a1c, { roughness: 0.4 });
-    for (const [n, z] of [[0, 0.43], [1, -0.76]]) for (const q of [-1, 1]) for (const x of [-0.064, 0, 0.064]) {
-      const o = part(body, tooth, horn, q * (0.25 + x), 0.042, z + (x ? 0.146 : 0.171), 0.016, 0.055, 0.016);
-      o.rotation.x = 1.95; carry(`foot${n}${q > 0 ? '+' : '-'}`, o);
+    maw = carry('head', part(body, ball, new THREE.MeshBasicMaterial({ color: 0xffb02e }), 0, 1.43, 1.2, 0.001)); maw.castShadow = false;
+    lit.map = wolfEye();
+    for (const q of [-1, 1]) eyes.push(carry('head', emberEye(body, lit, q)));
+    // Ivory fangs: two long ones over the lip, two short ones standing in the jaw just ahead of them.
+    const ivory = mat(0xfff1d6, { roughness: 0.35, emissive: 0xc79a62, emissiveIntensity: 0.4 });
+    const fang = keep('fang', () => tube([[0, 0.03, 0], [0, -0.045, 0.012], [0, -0.1, -0.004]], [0.021, 0.017, 0.002]));
+    const nip = keep('nip', () => tube([[0, -0.02, 0], [0, 0.03, 0.004], [0, 0.07, -0.004]], [0.014, 0.011, 0.002]));
+    for (const q of [-1, 1]) {
+      carry('head', part(body, fang, ivory, q * 0.074, 1.44, 1.285)).rotation.z = q * 0.1;
+      carry('jaw', part(body, nip, ivory, q * 0.042, 1.425, 1.325));
+    }
+    // Curved claws, black at the root and still glowing hot at the tip.
+    const hot = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const claw = keep('claw', () => {
+      const g = tube([[0, 0, -0.03], [0, 0.018, 0.035], [0, -0.008, 0.085], [0, -0.048, 0.112]], [0.024, 0.023, 0.015, 0.002]), p = g.attributes.position, col = [], c = new THREE.Color();
+      const cool = new THREE.Color(0x1c0d0e), heat = new THREE.Color(0xff5a12), white = new THREE.Color(0xffc04a);
+      for (let i = 0; i < p.count; i++) { const u = (p.getZ(i) + 0.03) / 0.142; c.copy(cool).lerp(heat, soft(0.38, 0.72, u)).lerp(white, soft(0.7, 1, u)); col.push(c.r, c.g, c.b); }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      return g;
+    });
+    for (const [n, z] of [[0, 0.43], [1, -0.76]]) for (const q of [-1, 1]) for (const x of [-0.08, 0, 0.08])
+      carry(`foot${n}${q > 0 ? '+' : '-'}`, part(body, claw, hot, q * (0.25 + x), 0.062, z + (x ? 0.17 : 0.2) + n * 0.045)).rotation.y = q * x * 2;
+    // A soft light hanging around the flames.
+    for (const [name, at, size] of [['neck', [0, 1.95, 0.3], 1.7], ['core', [0, 1.55, -0.1], 1.3], ['tail2', [0, 1.52, -1.75], 1.5]]) {
+      const o = aura(size); o.position.set(...at); body.add(o); halos.push(carry(name, o));
     }
   } else if (kind === 'boulder') {
     eyes.push(carry('head', eye3(body, lit, 0, 1.42, 0.79, 0.13, 0.085, 0, 0, true)));
@@ -419,6 +467,6 @@ export function buildCritter(kind) {
   }
   // 0 to 1: how brightly the crystal's charge shows in this creature's own accents.
   const calmEye = lit.color.clone(), charge = (v) => { power.value = v; lit.color.copy(calmEye).multiplyScalar(1 + v * 0.8); for (const [m, low, extra] of glows) m.emissiveIntensity = low + extra * v; };
-  return { root, body, bones, spine, legs, eyes, skins, whisk, charge, maw };
+  return { root, body, bones, spine, legs, eyes, skins, whisk, charge, maw, halos, low, trail };
 }
 export const FLICKER = { value: 0 };

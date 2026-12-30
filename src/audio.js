@@ -214,9 +214,18 @@ const SOUNDS = {
     v.tone({ f: [250, 180], dur: 0.32, a: 0.014, g: 0.42 });
     v.noise({ f: [750, 220], dur: 0.32, a: 0.014, g: 0.5 });
   },
+  // A soft "fwoomp" as it catches, the rush of it leaving, then a few embers crackling after it.
   fire: (v) => {
-    v.noise({ type: 'bandpass', f: [340, 640], dur: 0.38, a: 0.08, g: 0.6 });
-    v.tone({ f: [165, 205], dur: 0.3, a: 0.05, g: 0.2 });
+    v.tone({ f: [175, 78], dur: 0.3, a: 0.014, g: 0.34 });
+    v.noise({ f: [1100, 200], dur: 0.3, a: 0.016, g: 0.42 });
+    v.noise({ type: 'bandpass', f: [380, 950], dur: 0.46, a: 0.07, g: 0.6 });
+    for (let i = 0; i < 5; i++) v.noise({ at: 0.09 + i * 0.065 + rand(0, 0.04), type: 'bandpass', q: 2, f: rand(1300, 2300), dur: 0.035, a: 0.006, g: rand(0.2, 0.42) });
+  },
+  // A small growl low in the wolf's throat: the fast flutter of the notes is what makes it rough. It stays well under the fireball.
+  growl: (v) => {
+    v.tone({ f: [96, 124, 104], dur: 0.44, a: 0.05, hold: 0.12, g: 0.3, vib: [29, 24] });
+    v.tone({ f: [192, 248, 208], dur: 0.42, a: 0.05, hold: 0.1, g: 0.2, vib: [29, 46] });
+    v.noise({ type: 'bandpass', f: [300, 460], dur: 0.42, a: 0.08, hold: 0.06, g: 0.3 });
   },
   // Overlapping soft bumps, so it rolls instead of rattling.
   roll: (v) => {
@@ -236,8 +245,8 @@ const SOUNDS = {
   },
   dig: (v) => {
     for (let i = 0; i < 4; i++) v.noise({ at: i * 0.07, f: [600, 320], dur: 0.12, a: 0.025, g: 0.42 });
-    v.noise({ at: 0.25, f: 240, dur: 0.8, a: 0.14, hold: 0.35, g: 0.5 });
-    v.tone({ at: 0.25, f: [92, 104], dur: 0.8, a: 0.14, hold: 0.35, g: 0.1 });
+    v.noise({ at: 0.25, f: 240, dur: 0.97, a: 0.14, hold: 0.52, g: 0.5 }); // lasts as long as he's under
+    v.tone({ at: 0.25, f: [92, 104], dur: 0.97, a: 0.14, hold: 0.52, g: 0.1 });
   },
   erupt: (v) => {
     v.tone({ f: [135, 175], dur: 0.28, a: 0.02, g: 0.36 });
@@ -304,7 +313,7 @@ const SOUNDS = {
 const WOBBLE = { pick: 0.012, go: 0.006, win: 0.003, danger: 0.01 };
 // Evens the sounds out by measured loudness, so none sticks out above the rest.
 const LEVEL = {
-  hover: 0.61, pick: 0.79, go: 0.65, hop: 0.71, windup: 1.23, bonk: 0.83, bigHit: 0.78, fire: 0.93,
+  hover: 0.61, pick: 0.79, go: 0.65, hop: 0.71, windup: 1.23, bonk: 0.83, bigHit: 0.78, fire: 0.93, growl: 0.36,
   roll: 0.82, slide: 1.42, chomp: 0.75, dig: 1.84, erupt: 0.76, dodge: 1.73, snackDrop: 0.84, snackEat: 0.99,
   gemDrop: 0.82, gemTake: 0.73, super: 0.88, danger: 0.99, ko: 0.76, win: 0.86, lose: 0.86,
 };

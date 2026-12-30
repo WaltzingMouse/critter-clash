@@ -4,7 +4,15 @@ import * as THREE from 'three';
 import { sculpt, stroke } from './sculpt.js';
 
 const TAU = Math.PI * 2;
-const SUN_DIR = new THREE.Vector3(-0.62, 0.68, 0.42).normalize();
+const SUN_DIR = new THREE.Vector3(-0.74, 0.46, 0.36).normalize();
+
+// The mood is dusk, just after sunset: every sky, cloud and light colour lives here.
+const LOOK = {
+  haze: '#ee9270', low: '#c9628a', mid: '#5b3f86', high: '#1c1a48', under: ['#b3668c', '#5f4788', '#2f2a62'], sunset: '#f8c48c', spread: 0.85,
+  cloud: ['#2c1f52', '#d9789a'], streak: ['#8a4f86', '#f2b49a'], puff: ['#4b3a78', '#e08c9e'], fog: '#8c5688', stars: 0.5,
+  sea: ['#80598f', '#a86c96', '#e9a596'], // phones only: gaps, cloud, sunlit cloud
+  hemi: ['#cdbcf2', '#75568a', 1.65], sun: ['#ffb07c', 2.7], glow: 1.7,
+};
 
 // ---------------------------------------------------------------- helpers
 
@@ -105,9 +113,10 @@ function bake(parts, facets = false) {
   const position = new Float32Array(total), color = new Float32Array(total), normal = new Float32Array(total);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   let o = 0;
-  for (const { position: p, color: hue } of parts) {
+  for (const { position: p, color: hue, normal: own } of parts) {
     position.set(p, o);
     color.set(hue, o);
+    if (own) { normal.set(own, o); o += p.length; continue; }
     const seen = new Map(), key = (i) => `${Math.round(p[i] * 2000)},${Math.round(p[i + 1] * 2000)},${Math.round(p[i + 2] * 2000)}`;
     const sum = [];
     for (let i = 0; i < p.length; i += 9) {
@@ -126,6 +135,7 @@ function bake(parts, facets = false) {
   g.setAttribute('position', new THREE.BufferAttribute(position, 3));
   g.setAttribute('color', new THREE.BufferAttribute(color, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  if (parts[0].heart) g.setAttribute('heart', new THREE.Float32BufferAttribute(parts.flatMap((p) => p.heart), 1));
   return g;
 }
 
@@ -136,15 +146,15 @@ const SKY_GLSL = /* glsl */ `
   vec3 skyColor(vec3 d) {
     // A battle sky: heavy slate and violet cloud with one cold bright gap along the horizon.
     float up = max(d.y, 0.0), down = max(-d.y, 0.0);
-    vec3 c = mix(${glsl('#93a5bb')}, ${glsl('#5c6a8e')}, smoothstep(0.0, 0.14, up));
-    c = mix(c, ${glsl('#383f63')}, smoothstep(0.1, 0.38, up));
-    c = mix(c, ${glsl('#1b1d33')}, smoothstep(0.35, 0.95, up));
+    vec3 c = mix(${glsl(LOOK.haze)}, ${glsl(LOOK.low)}, smoothstep(0.0, 0.14, up));
+    c = mix(c, ${glsl(LOOK.mid)}, smoothstep(0.1, 0.38, up));
+    c = mix(c, ${glsl(LOOK.high)}, smoothstep(0.35, 0.95, up));
     // The game camera looks down, so this half is what players mostly see.
-    c = mix(c, ${glsl('#5f7092')}, smoothstep(0.02, 0.24, down));
-    c = mix(c, ${glsl('#3e4a70')}, smoothstep(0.2, 0.55, down));
-    c = mix(c, ${glsl('#2f3558')}, smoothstep(0.5, 0.92, down));
+    c = mix(c, ${glsl(LOOK.under[0])}, smoothstep(0.02, 0.24, down));
+    c = mix(c, ${glsl(LOOK.under[1])}, smoothstep(0.2, 0.55, down));
+    c = mix(c, ${glsl(LOOK.under[2])}, smoothstep(0.5, 0.92, down));
     float side = max(dot(normalize(d.xz + vec2(1e-4)), normalize(SUN.xz)), 0.0);
-    c = mix(c, ${glsl('#e6d3b4')}, side * side * side * exp(-abs(d.y) * 5.0) * 0.55);
+    c = mix(c, ${glsl(LOOK.sunset)}, side * side * side * exp(-abs(d.y) * 5.0) * ${LOOK.spread.toFixed(2)});
     return c;
   }
 `;
@@ -180,21 +190,56 @@ function makeSky(uniforms) {
         gl_Position = vec4(p.xy, p.w * 0.99999, p.w);
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uFlash;
+      uniform float uTime, uFlash, uSea;
       varying vec3 vDir;
       ${SKY_GLSL}
       ${NOISE_GLSL}
+      // Round puffs packed side by side: xy = the way to the middle of the puff, z = how high it stands.
+      vec3 puffs(vec2 p) {
+        vec2 n = floor(p), f = fract(p), way = vec2(0.0);
+        float sum = 0.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 g = vec2(float(i), float(j)), r = g + 0.5 + 0.8 * (vec2(hash21(n + g + 0.5), hash21(n + g + 17.5)) - 0.5) - f;
+          float w = exp(-7.0 * dot(r, r));
+          sum += w; way += w * r;
+        }
+        return vec3(way / sum, clamp(sum, 0.0, 1.0));
+      }
       void main() {
         vec3 d = normalize(vDir);
         vec3 c = skyColor(d);
+        // Phones look steeply down, so there the space below the island is a sea of cloud, lit from the sunset side.
+        if (uSea > 0.5 && d.y < -0.02) {
+          float down = -d.y;
+          vec2 p = (cameraPosition.xz + d.xz / down * (cameraPosition.y + 34.0)) * 0.085 + vec2(uTime * 0.012, uTime * 0.007);
+          p += (vec2(vnoise(p * 1.3 + 3.0), vnoise(p * 1.3 + 17.0)) - 0.5) * 0.28;
+          vec3 big = puffs(p * 0.8), small = puffs(p * 2.1 + 9.0);
+          float lit = smoothstep(0.0, 1.0, 0.36 - dot(big.xy * 0.75 + small.xy * 0.45, normalize(SUN.xz)) + 0.2 * (big.z - 0.5) + 0.12 * (small.z - 0.5));
+          float body = smoothstep(0.3, 0.75, big.z * 0.55 + small.z * 0.2 + vnoise(p * 0.45 + 30.0) * 0.5);
+          vec3 sea = mix(${glsl(LOOK.sea[0])}, mix(${glsl(LOOK.sea[1])}, ${glsl(LOOK.sea[2])}, lit * 0.85), body);
+          c = mix(c, sea, smoothstep(0.04, 0.4, down));
+        }
+        // A few early stars, high up and behind the cloud.
+        vec2 sp = vec2(atan(d.z, d.x) * 28.0, d.y * 46.0), cell = floor(sp);
+        float pick = hash21(cell);
+        vec2 off = fract(sp) - 0.5 - 0.6 * (vec2(hash21(cell + 7.0), hash21(cell + 19.0)) - 0.5);
+        c += vec3(0.85, 0.9, 1.0) * step(0.86, pick) * smoothstep(0.1, 0.0, length(off)) * ${LOOK.stars.toFixed(2)} * smoothstep(0.2, 0.6, d.y) * (0.75 + 0.25 * sin(uTime * 1.5 + pick * 90.0));
+        // Long thin clouds lying across the bright horizon, so it never reads as one flat orange.
+        float band = smoothstep(-0.05, 0.04, d.y) * (1.0 - smoothstep(0.2, 0.34, d.y));
+        if (band > 0.0) {
+          vec2 h = normalize(d.xz), s = h * 2.4 + vec2(d.y * 9.0 + uTime * 0.004, d.y * 13.0);
+          float wisp = vnoise(s) * 0.55 + vnoise(s * 2.3 + 8.0) * 0.3 + vnoise(s * 5.1 + 21.0) * 0.15;
+          c = mix(c, ${glsl(LOOK.streak[1])}, smoothstep(0.4, 0.52, wisp) * band * 0.25);
+          c = mix(c, ${glsl(LOOK.streak[0])}, smoothstep(0.48, 0.72, wisp) * band * 0.46);
+        }
         // Torn, slowly rolling cloud, painted in broad strokes.
         float up = smoothstep(0.03, 0.2, d.y);
         if (up > 0.0) {
           vec2 q = d.xz / (d.y + 0.22) * 1.5 + vec2(uTime * 0.012, uTime * 0.006);
           q += (vec2(vnoise(q * 0.9 + 3.0), vnoise(q * 0.9 + 17.0)) - 0.5) * 1.6;
           float n = vnoise(q) * 0.5 + vnoise(q * 2.1 + 5.0) * 0.3 + vnoise(q * 4.3 + 11.0) * 0.2;
-          c = mix(c, ${glsl('#14162a')}, smoothstep(0.42, 0.72, n) * 0.7 * up);
-          c = mix(c, ${glsl('#8d95b8')}, smoothstep(0.5, 0.24, n) * 0.55 * up);
+          c = mix(c, ${glsl(LOOK.cloud[0])}, smoothstep(0.42, 0.72, n) * 0.7 * up);
+          c = mix(c, ${glsl(LOOK.cloud[1])}, smoothstep(0.5, 0.24, n) * 0.55 * up);
           // Distant lightning: a slow glow inside the cloud, never a hard strobe.
           c += ${glsl('#a9b4ff')} * uFlash * smoothstep(0.7, 0.3, n) * exp(-3.0 * dot(d.xz - vec2(-0.25, -0.85), d.xz - vec2(-0.25, -0.85))) * 0.5;
         }
@@ -241,7 +286,7 @@ function makeCloudMaterial(uTime) {
         vec3 hull = normalize(vHull);
         vec3 n = normalize(mix(normalize(vN), hull, 0.4));
         float lit = smoothstep(0.2, 0.95, dot(n, SUN) * 0.5 + 0.5);
-        vec3 c = mix(${glsl('#3d4467')}, ${glsl('#a3aecb')}, lit);
+        vec3 c = mix(${glsl(LOOK.puff[0])}, ${glsl(LOOK.puff[1])}, lit);
         float solid = smoothstep(0.05, 0.95, dot(normalize(vN), v)) * smoothstep(-0.8, 0.1, vUp);
         solid *= 1.0 - 0.7 * smoothstep(32.0, 85.0, dist);
         gl_FragColor = vec4(mix(skyColor(-v), c, 0.85), solid * 0.7);
@@ -252,31 +297,90 @@ function makeCloudMaterial(uTime) {
 
 // The ground is painted rather than tiled: soft washes of colour, grass on one half and worn stone on the other.
 function makeGround() {
-  const m = new THREE.MeshLambertMaterial();
+  const m = new THREE.MeshLambertMaterial({ dithering: true });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = 'varying vec2 vG;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvG = position.xz;');
     shader.fragmentShader = /* glsl */ `
       varying vec2 vG;
       ${NOISE_GLSL}
-      float wash(vec2 p) { return vnoise(p) * 0.6 + vnoise(p * 2.3 + 9.0) * 0.28 + vnoise(p * 5.1 + 4.0) * 0.12; }
+      // Smoother than vnoise, so the grid underneath never shows as creases.
+      float paint(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      // Each finer layer is turned, so the layers' edges never line up into straight seams.
+      float wash(vec2 p) {
+        return paint(p) * 0.6 + paint(mat2(0.8, 0.6, -0.6, 0.8) * p * 2.3 + 9.0) * 0.28 + paint(mat2(0.28, 0.96, -0.96, 0.28) * p * 5.1 + 4.0) * 0.12;
+      }
       float pad(vec2 p, vec2 at, vec2 size, float a) {
         p -= at; p = vec2(cos(a) * p.x - sin(a) * p.y, sin(a) * p.x + cos(a) * p.y) / size;
         return 1.0 - smoothstep(0.86, 1.06, length(p));
       }
+      // Worn flagstones: x = distance to the nearest gap, yz = which way that gap lies, w = a number per slab.
+      vec2 corner(vec2 n) { return 0.5 + 0.7 * (vec2(hash21(n + 0.5), hash21(n + 17.5)) - 0.5); }
+      vec4 slab(vec2 p) {
+        vec2 n = floor(p), f = fract(p), mr = vec2(0.0), mg = vec2(0.0), dir = vec2(0.0);
+        float md = 8.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 g = vec2(float(i), float(j)), r = g + corner(n + g) - f;
+          if (dot(r, r) < md) { md = dot(r, r); mr = r; mg = g; }
+        }
+        md = 8.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 g = mg + vec2(float(i), float(j)), r = g + corner(n + g) - f, e = r - mr;
+          if (dot(e, e) > 0.0001) { e = normalize(e); float d = dot(0.5 * (mr + r), e); if (d < md) { md = d; dir = e; } }
+        }
+        return vec4(md, dir, hash21(n + mg + 3.5));
+      }
+      // Short brushed blades, tips pointing away from the camera: x = light or dark, y = how much of a blade is here.
+      vec2 blades(vec2 p) {
+        p.y += hash21(vec2(floor(p.x), 5.5));
+        vec2 n = floor(p), f = fract(p);
+        float h = hash21(n + 0.5), up = 1.0 - f.y;
+        float x = abs(f.x - 0.5 - (h - 0.5) * 0.5 * up), wide = 0.32 * (1.0 - up * up);
+        float body = (1.0 - smoothstep(wide, wide + 0.16, x)) * smoothstep(0.0, 0.25, up);
+        return vec2((hash21(n + 8.5) - 0.45) * (0.35 + up), body);
+      }
       vec3 ground(vec2 p) {
-        float r = length(p), a = wash(p * 0.42 + 3.0), b = wash(p * 0.8 + 31.0), e = wash(p * 0.55 + 67.0);
-        float stroke = vnoise(vec2(p.x * 1.1 + p.y * 0.6, p.y * 5.5 - p.x * 2.0) + b * 2.0);
-        vec3 grass = mix(${glsl('#4a8b6c')}, ${glsl('#7fae66')}, smoothstep(0.25, 0.75, a));
-        grass = mix(grass, ${glsl('#d3b95a')}, smoothstep(0.5, 0.8, b) * 0.5);
-        grass = mix(grass, ${glsl('#cf7f9b')}, smoothstep(0.52, 0.8, e) * 0.5);
-        vec3 stone = mix(${glsl('#7f8a98')}, ${glsl('#b3b7b4')}, smoothstep(0.3, 0.68, b));
-        stone = mix(stone, ${glsl('#5fa59a')}, smoothstep(0.5, 0.78, a) * 0.5);
-        stone = mix(stone, ${glsl('#d9a765')}, smoothstep(0.52, 0.8, e) * 0.42);
-        // Soft, worn cracks between the slabs.
-        float crack = abs(vnoise(p * 0.75 + vec2(b, e) * 1.3 + 50.0) - 0.5);
-        stone *= 0.76 + 0.24 * smoothstep(0.0, 0.035, crack);
+        float r = length(p);
+        float fine = 1.0 - smoothstep(0.03, 0.09, length(fwidth(p)));
+        // Colours are looked up at a gently bent position, which rounds off blocky patches.
+        vec2 bend = vec2(paint(p * 0.6 + 12.0), paint(p.yx * 0.6 + 25.0)) - 0.5;
+        vec2 q = p + bend * 0.9;
+        float a = wash(q * 0.42 + 3.0), b = wash(q * 0.8 + 31.0), e = wash(q * 0.55 + 67.0);
+        float stroke = paint(vec2(q.x * 1.1 + q.y * 0.6, q.y * 2.6 - q.x) + b), grain = paint(p * 11.0), clump = wash(p * 2.4 + 80.0);
+
         float half_ = 0.9 - p.x + 0.9 * sin(p.y * 0.75 + 0.6) + 0.35 * sin(p.y * 2.1) + (b - 0.5) * 2.4;
-        vec3 c = mix(grass, stone, smoothstep(0.35, 1.45, half_)) * (0.93 + 0.14 * stroke);
+
+        // Meadow: soft colour first, then clumps, then blades.
+        vec3 grass = mix(${glsl('#4a8b6c')}, ${glsl('#7fae66')}, smoothstep(0.25, 0.75, a + (clump - 0.5) * 0.3));
+        grass = mix(grass, ${glsl('#d3b95a')}, smoothstep(0.52, 0.8, b + (clump - 0.5) * 0.16) * 0.34);
+        grass = mix(grass, ${glsl('#cf7f9b')}, smoothstep(0.55, 0.8, e + (clump - 0.5) * 0.16) * 0.13);
+        grass *= 0.9 + 0.2 * smoothstep(0.3, 0.7, clump);
+        vec2 b1 = vec2(0.0), b2 = vec2(0.0);
+        // Each half only pays for its own detail; both are worked out where they meet.
+        if (half_ < 3.0) { b1 = blades(p * vec2(6.5, 3.2) + bend * 1.5); b2 = blades(mat2(0.97, 0.24, -0.24, 0.97) * p * vec2(8.5, 4.4) + 30.0); }
+        grass *= 1.0 + (b1.x * b1.y * 0.26 + b2.x * b2.y * 0.2) * fine;
+
+        // Paving: big worn slabs with a lit edge and a shaded one.
+        vec4 k0 = vec4(0.0, 0.0, 0.0, 0.5);
+        if (half_ > -1.2) k0 = slab(p * 0.62 + bend * 0.22 + (vec2(paint(p * 2.6), paint(p.yx * 2.6 + 7.0)) - 0.5) * 0.07 + 40.0);
+        float worn = 0.008 + 0.022 * clump, rise = smoothstep(worn * 0.5, worn + 0.022, k0.x), lip = 1.0 - smoothstep(0.03, 0.13, k0.x);
+        vec3 stone = mix(${glsl('#7f8a98')}, ${glsl('#b3b7b4')}, smoothstep(0.25, 0.75, b * 0.6 + k0.w * 0.4));
+        stone = mix(stone, ${glsl('#5fa59a')}, smoothstep(0.5, 0.78, a) * 0.34);
+        stone = mix(stone, ${glsl('#d9a765')}, smoothstep(0.52, 0.8, e) * 0.3);
+        stone *= 0.93 + 0.12 * k0.w;
+        stone *= 1.0 + dot(k0.yz, vec2(-0.828, 0.561)) * lip * 0.17;
+        stone *= 1.0 + ((grain - 0.5) * 0.09 - smoothstep(0.7, 0.85, paint(p * 6.0 + 60.0)) * 0.07) * fine;
+        // Gaps are filled with earth, greener where the meadow is near.
+        vec3 gap = mix(${glsl('#4f7f68')}, ${glsl('#6c7482')}, smoothstep(1.0, 4.5, half_ + (clump - 0.5) * 3.0));
+        stone = mix(gap * (0.9 + 0.2 * grain), stone, 0.14 + 0.86 * rise);
+        // Grass creeps in along the gaps before it covers the slabs.
+        float over = half_ - (b - 0.5) * 1.1 + (clump - 0.5) * 0.45 + min(k0.x, 0.2) * 1.8 - (b1.y * 0.11 + b2.y * 0.08) * fine;
+        vec3 c = mix(grass, stone * mix(0.78, 1.0, smoothstep(1.0, 1.6, over)), smoothstep(1.0, 1.14, over)) * (0.97 + 0.06 * stroke);
         // Chalky rings and a paw print, brushed on by hand.
         float chalk = 0.0, w = (wash(p * 1.4) - 0.5) * 0.16;
         chalk = max(chalk, 1.0 - smoothstep(0.05, 0.12, abs(r + w - 2.7)));
@@ -288,7 +392,7 @@ function makeGround() {
         chalk = max(chalk, pad(k, vec2(-0.34, -0.72), vec2(0.27, 0.39), 0.12));
         chalk = max(chalk, pad(k, vec2(0.34, -0.72), vec2(0.27, 0.39), -0.12));
         chalk = max(chalk, pad(k, vec2(0.92, -0.28), vec2(0.25, 0.35), -0.45));
-        return mix(c, ${glsl('#efe6c4')}, chalk * (0.22 + 0.4 * stroke));
+        return mix(c, ${glsl('#efe6c4')}, chalk * (0.26 + 0.34 * stroke) * (0.88 + 0.24 * grain));
       }
     ` + shader.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb = ground(vG);');
   };
@@ -440,42 +544,174 @@ function makeDots(count, rng, uniforms, colorHex, size, vertex) {
   return dots;
 }
 
-// ---------------------------------------------------------------- prop shapes
-
-// A soft clump: small overlapping balls gathered around a middle, like a puff of cotton.
-function fluff(at, r, [low, high], { n = 9, flat = 0.85, detail = 2 } = {}) {
-  const list = [], lo = new THREE.Color(low), hi = new THREE.Color(high);
-  for (let i = 0; i < n; i++) {
-    const y = 1 - (2 * (i + 0.5)) / n, ring = Math.sqrt(1 - y * y), a = i * 2.39996 + at[0] * 7, size = r * (0.5 + 0.12 * Math.sin(i * 2.7 + at[2] * 5));
-    const c = lo.clone().lerp(hi, 0.5 + 0.5 * y);
-    list.push(part(new THREE.IcosahedronGeometry(size, detail), {
-      at: [at[0] + Math.cos(a) * ring * r * 0.56, at[1] + y * r * 0.56 * flat, at[2] + Math.sin(a) * ring * r * 0.56],
-      scale: [1, 0.92, 1], color: c.clone().lerp(lo, 0.45), top: c.clone().lerp(hi, 0.45), jitter: 0.015,
-    }));
-  }
-  return list;
+// Soft light around lamps and crystals: a faint halo in the air, or a pool lying on the arena floor. One draw for all of them.
+// Item: { x, y, z, size, color, power, flat, beat, bob }
+function makeHalos(items, uTime) {
+  const geo = new THREE.InstancedBufferGeometry(), quad = new THREE.PlaneGeometry(2, 2), c = new THREE.Color();
+  const each = (name, size, f) => geo.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(items.flatMap(f)), size));
+  geo.index = quad.index;
+  geo.setAttribute('position', quad.attributes.position);
+  each('spot', 4, (i) => [i.x, i.y, i.z, i.size]);
+  each('hue', 4, (i) => [...c.set(i.color).toArray(), i.power * LOOK.glow]);
+  each('way', 3, (i) => [i.flat ? 1 : 0, i.beat ?? i.x * 0.7 + i.z * 0.9, i.bob ?? 0]);
+  geo.instanceCount = items.length;
+  const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    uniforms: { uTime }, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      attribute vec4 spot, hue;
+      attribute vec3 way;
+      varying vec2 vQ, vP;
+      varying vec4 vHue;
+      varying float vFlat;
+      void main() {
+        vec3 p = spot.xyz + vec3(0.0, sin(uTime * 0.45 + way.y) * way.z, 0.0);
+        if (way.x > 0.5) p += vec3(position.x, 0.0, -position.y) * spot.w;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        if (way.x < 0.5) mv.xy += position.xy * spot.w * length(modelMatrix[0].xyz);
+        vQ = position.xy; vP = p.xz; vFlat = way.x;
+        vHue = vec4(hue.rgb, hue.a * (0.93 + 0.07 * sin(uTime * 1.3 + way.y * 3.0)));
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec2 vQ, vP;
+      varying vec4 vHue;
+      varying float vFlat;
+      void main() {
+        float a = max(0.0, 1.0 - length(vQ));
+        a = a * a * (3.0 - 2.0 * a) * vHue.a;
+        // Pools stop at the edge of the island instead of hanging in the air.
+        if (vFlat > 0.5) a *= 1.0 - smoothstep(9.9, 10.3, length(vP));
+        gl_FragColor = vec4(vHue.rgb, a);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 1;
+  return mesh;
 }
 
+// Lamp glass: near white where the flame sits, soft cream towards the edges.
+function makeLampGlass(uTime) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime }, toneMapped: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vN, vV;
+      varying float vH, vBeat;
+      void main() {
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vN = mat3(modelViewMatrix * instanceMatrix) * normal; vV = -mv.xyz;
+        vH = (position.y - 0.74) / 0.13; vBeat = instanceMatrix[3].x * 2.0;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec3 vN, vV;
+      varying float vH, vBeat;
+      void main() {
+        float face = max(dot(normalize(vN), normalize(vV)), 0.0);
+        float flame = face * face * exp(-vH * vH * 1.6) * (0.94 + 0.06 * sin(uTime * 2.1 + vBeat) + 0.04 * sin(uTime * 5.3 + vBeat));
+        vec3 c = mix(${glsl('#d9b483')}, ${glsl('#ffe9bd')}, smoothstep(0.05, 0.55, flame));
+        gl_FragColor = vec4(mix(c, ${glsl('#fffaea')}, smoothstep(0.5, 1.0, flame)), 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// ---------------------------------------------------------------- prop shapes
+
 const LEAF = {
-  rose: ['#a83a6c', '#ffa3b8'], gold: ['#c26a2a', '#ffd76b'], teal: ['#1f6f78', '#7fdcc0'], plum: ['#58388c', '#c79bf0'], moss: ['#3a7a58', '#b6d274'],
+  rose: ['#a83a6c', '#ffa3b8'], gold: ['#c26a2a', '#ffd76b'], teal: ['#1f6f78', '#7fdcc0'], plum: ['#58388c', '#c79bf0'], moss: ['#3a7a58', '#b6d274'], leaf: ['#1f7a58', '#8ee09a'],
 };
+
+// A leafy crown: a few broad lobes read as one shape, covered in small overlapping leaves.
+// Lobe: [x, y, z, radius, height]. Leaves share the crown's soft normals, so the shading stays gentle.
+function foliage(lobes, [low, high], { leaf = 0.15, detail = 2 } = {}) {
+  const V = THREE.Vector3, lo = new THREE.Color(low), hi = new THREE.Color(high), c = new THREE.Color();
+  const n = new V(), t = new V(), b = new V(), v = new V(), p = new V(), soft = new V(), mid = new V();
+  const bottom = Math.min(...lobes.map((l) => l[1] - l[4])), top = Math.max(...lobes.map((l) => l[1] + l[4]));
+  for (const l of lobes) mid.add(v.set(l[0], l[1], l[2]).divideScalar(lobes.length));
+  const position = [], color = [], normal = [];
+  const put = (q, nx, light) => {
+    position.push(q.x, q.y, q.z); normal.push(nx.x, nx.y, nx.z);
+    c.lerpColors(lo, hi, Math.min(1, Math.max(0, (q.y - bottom) / (top - bottom)))).multiplyScalar(light).toArray(color, color.length);
+  };
+  const softly = (q, d) => soft.subVectors(q, mid).normalize().multiplyScalar(0.55).add(d).normalize();
+  lobes.forEach(([x, y, z, r, h], k) => {
+    const surface = (d, out) => {
+      const lump = 1 + 0.06 * Math.sin(d.x * 5 + k) * Math.sin(d.z * 5 + k * 2) + 0.04 * Math.sin(d.y * 7 + k * 3);
+      return out.set(x + d.x * r * lump, y + d.y * h * lump, z + d.z * r * lump);
+    };
+    // The shaded inside, seen only between the leaves.
+    const core = new THREE.IcosahedronGeometry(1, detail).attributes.position;
+    for (let i = 0; i < core.count; i++) { n.fromBufferAttribute(core, i).normalize(); put(surface(n, p), softly(p, n), 0.72); }
+    const count = Math.round((9.5 * r * (r + h)) / (leaf * leaf));
+    for (let i = 0; i < count; i++) {
+      const up = 1 - (2 * (i + 0.5)) / count, ring = Math.sqrt(1 - up * up), a = i * 2.39996 + k;
+      n.set(Math.cos(a) * ring, up, Math.sin(a) * ring);
+      const at = surface(n, new V());
+      if (lobes.some((o, j) => j !== k && ((at.x - o[0]) / o[3]) ** 2 + ((at.y - o[1]) / o[4]) ** 2 + ((at.z - o[2]) / o[3]) ** 2 < 0.72)) continue;
+      const h1 = hash3(at.x, at.y, at.z), h2 = hash3(at.z, at.x, at.y), size = leaf * (0.8 + 0.45 * h1), light = 0.96 + 0.1 * h2;
+      // Leaves hang down and outwards, each turned a little differently.
+      t.set(Math.cos(a) * 0.35, -1, Math.sin(a) * 0.35);
+      t.addScaledVector(n, -t.dot(n)).normalize();
+      t.addScaledVector(b.crossVectors(n, t), (h2 - 0.5) * 1.5).normalize();
+      b.crossVectors(n, t).normalize();
+      const go = (along, side, out) => at.clone().addScaledVector(t, size * along).addScaledVector(b, size * side).addScaledVector(n, size * out);
+      const base = go(-0.5, 0, 0), tip = go(0.62, 0, 0.2), l = go(0, 0.36, 0.1), w = go(0, -0.36, 0.1);
+      const nx = softly(at, n).clone(), nl = nx.clone().addScaledVector(b, 0.1).normalize(), nr = nx.clone().addScaledVector(b, -0.1).normalize();
+      put(base, nl, light * 0.9); put(tip, nl, light * 1.06); put(l, nl, light);
+      put(base, nr, light * 0.9); put(w, nr, light); put(tip, nr, light * 1.06);
+    }
+  });
+  return { position, color, normal };
+}
 
 function treeParts(round, hue, at = [0, 0, 0], s = 1, detail = 2) {
   const p = (x, y, z) => [at[0] + x * s, at[1] + y * s, at[2] + z * s];
   const trunk = part(new THREE.CylinderGeometry(0.06, 0.13, 0.95, 8, 3), { at: p(0, 0.42, 0), scale: [s, s, s], color: '#4e3b4a', top: '#8a6a68' });
-  if (round) return [trunk, ...fluff(p(0, 1.22, 0), 0.62 * s, hue, { n: 11, detail }), ...fluff(p(0.3, 1.62, 0.1), 0.34 * s, hue, { n: 6, detail })];
-  // Tall ones: puffs stacked to a soft point.
-  return [trunk, ...[[0.8, 0.52, 8], [1.2, 0.42, 7], [1.56, 0.31, 6], [1.86, 0.19, 5]].flatMap(([y, r, n]) => fluff(p(Math.sin(y * 9) * 0.04, y, 0), r * s, hue, { n, flat: 0.7, detail }))];
+  const crown = (lobes) => foliage(lobes.map(([x, y, z, r, h]) => [...p(x, y, z), r * s, h * s]), hue, { leaf: (detail > 1 ? 0.15 : 0.2) * s, detail });
+  if (round) return [trunk, crown([[0, 1.3, 0, 0.56, 0.5], [0.3, 1.2, 0.18, 0.38, 0.34], [-0.32, 1.26, 0.12, 0.37, 0.36], [0.02, 1.2, -0.33, 0.38, 0.35], [0.12, 1.54, 0.05, 0.42, 0.34]])];
+  // Tall ones: soft tiers that narrow to a point.
+  return [trunk, crown([[0, 0.84, 0, 0.52, 0.32], [0.03, 1.2, 0, 0.42, 0.3], [-0.02, 1.54, 0.01, 0.31, 0.27], [0.01, 1.84, 0, 0.18, 0.24]])];
 }
 
-// Tall leaning crystals. These are the one thing that keeps its facets.
-function crystalParts(at = [0, 0, 0], s = 1, [low, high] = ['#2fa9c9', '#d8fff6']) {
+// Tall leaning crystals. These are the one thing that keeps its facets: six uneven faces, a bright
+// ground-down edge between each pair, a cut shoulder and a tip that sits slightly off centre.
+function crystalParts(at = [0, 0, 0], s = 1, [low, high] = ['#1f8fb8', '#c4f7f2']) {
   return [[0, 0, 0.17, 1.5, 0.05, 0.1], [0.27, 0.06, 0.13, 1.0, 0.1, -0.42], [-0.25, 0.1, 0.12, 0.86, 0.15, 0.45], [0.06, 0.27, 0.1, 0.62, 0.5, -0.1], [-0.08, -0.26, 0.11, 0.78, -0.42, 0.12], [0.36, -0.2, 0.07, 0.46, -0.3, -0.6]].map(([x, z, r, h, rx, rz]) =>
-    part(new THREE.LatheGeometry([[0, -0.1], [r * 0.72, -0.1], [r, h * 0.62], [0, h]].map(([a, b]) => new THREE.Vector2(a, b)), 6), {
-      at: [at[0] + x * s, at[1], at[2] + z * s], rot: [rx, x * 9, rz], scale: [s, s, s], color: low, top: high, jitter: 0.06,
-    }));
+    crystal(r, h, low, high, new THREE.Matrix4().compose(
+      new THREE.Vector3(at[0] + x * s, at[1], at[2] + z * s), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, x * 9, rz)), new THREE.Vector3(s, s, s)
+    ), x * 13 + z * 29));
 }
-const ROSE_CRYSTAL = ['#a8409c', '#ffd0ee'];
+function crystal(r, h, low, high, place, seed) {
+  const position = [], color = [], heart = [], lo = new THREE.Color(low), hi = new THREE.Color(high), c = new THREE.Color(), v = new THREE.Vector3();
+  const rand = (i) => hash3(seed, i * 0.37, 1.7);
+  // Twelve corners: two per edge, so every edge has its own narrow facet.
+  const ring = (y, k, wob = 0) => Array.from({ length: 12 }, (_, i) => {
+    const e = i >> 1, a = (e / 6) * TAU + (rand(e) - 0.5) * 0.3 + (i % 2 ? 0.1 : -0.1), q = r * k * (0.92 + 0.16 * rand(e + 10));
+    return [Math.cos(a) * q, y + (rand(e + 20) - 0.5) * wob, Math.sin(a) * q];
+  });
+  const rings = [ring(-0.1, 0.74), ring(h * 0.3, 0.88), ring(h * 0.62, 1, h * 0.09), ring(h * 0.8, 0.62, h * 0.05)];
+  const tip = [(rand(30) - 0.5) * r * 0.5, h, (rand(31) - 0.5) * r * 0.5];
+  const tri = (pts, light) => {
+    for (const q of pts) {
+      v.set(...q).applyMatrix4(place).toArray(position, position.length); heart.push(q[1] / h);
+      c.lerpColors(lo, hi, Math.min(1, Math.max(0, q[1] / h)) ** 1.25).multiplyScalar(light).toArray(color, color.length);
+    }
+  };
+  for (let i = 0; i < 12; i++) {
+    const n = (i + 1) % 12, edge = i % 2 === 0;
+    for (let k = 0; k < 3; k++) {
+      const light = edge ? 1.45 : (k === 2 ? 1.1 : 0.62 + 0.1 * k) + 0.3 * rand(i + k * 12 + 40);
+      tri([rings[k][i], rings[k + 1][i], rings[k + 1][n]], light); tri([rings[k][i], rings[k + 1][n], rings[k][n]], light);
+    }
+    tri([rings[3][i], tip, rings[3][n]], edge ? 1.5 : 0.92 + 0.36 * rand(i + 80));
+  }
+  return { position, color, heart };
+}
+const TURF = ['#3a7a58', '#94c073'];
+const ROSE_CRYSTAL = ['#97318f', '#ffc0e8'];
 
 function mushroomGeometry() {
   const parts = [
@@ -508,7 +744,7 @@ function lanternGeometry() {
 }
 
 function bushGeometry(hue) {
-  return bake([...fluff([0, 0.2, 0], 0.34, hue, { n: 8, detail: 1 }), ...fluff([0.3, 0.12, 0.08], 0.22, hue, { n: 5, detail: 1 }), ...fluff([-0.27, 0.11, 0.12], 0.19, hue, { n: 4, detail: 1 })]);
+  return bake([foliage([[0, 0.17, 0, 0.36, 0.28], [0.3, 0.1, 0.08, 0.24, 0.19], [-0.27, 0.09, 0.12, 0.22, 0.17]], hue, { leaf: 0.12, detail: 1 })]);
 }
 
 function tuftGeometry() {
@@ -558,11 +794,13 @@ function isletGeometry(rng) {
   );
   return bake([
     body,
-    ...Array.from({ length: 16 }, (_, i) => fluff([Math.cos(i * 0.393) * edge(i * 0.393) * 0.97, -0.12, Math.sin(i * 0.393) * edge(i * 0.393) * 0.97], 0.42 + 0.12 * Math.sin(i * 4), LEAF.moss, { n: 4, detail: 1 })).flat(),
-    ...treeParts(true, LEAF.rose, [-0.7, 0.05, 0.3], 1.25, 1),
+    ...Array.from({ length: 30 }, (_, i) => { const a = i * 0.20944, r = 0.33 + 0.08 * Math.sin(i * 4); return foliage([[Math.cos(a) * edge(a) * 0.95, -0.16, Math.sin(a) * edge(a) * 0.95, r, r * 0.6]], TURF, { leaf: 0.18, detail: 1 }); }),
+    ...treeParts(true, LEAF.leaf, [-0.7, 0.05, 0.3], 1.25, 1),
     ...treeParts(false, LEAF.teal, [0.75, 0.05, -0.5], 1.05, 1),
   ]);
 }
+
+const isletCrystals = () => bake(crystalParts([0.55, 0.05, 1.1], 0.6), true);
 
 // A cluster of leaning rock spires for the stony half.
 function spireGeometry() {
@@ -571,15 +809,16 @@ function spireGeometry() {
   });
   return bake([
     rock([0, 0], 0.4, 1.7, 0.07, 0.3), rock([0.42, 0.12], 0.3, 1.05, -0.12, 1.1), rock([-0.36, 0.16], 0.26, 0.72, 0.16, 2),
-    part(new THREE.IcosahedronGeometry(0.2, 0), { at: [0.12, 0.1, 0.46], color: '#666c86', top: '#b0b5be', rough: 0.2 }),
   ]);
 }
 
+// Chipped rock: flat faces and hard corners rather than pebbles.
+const chipped = (r, at, scale, [color, top]) => part(new THREE.IcosahedronGeometry(r, 1), { at, scale, color, top, rough: 0.34, jitter: 0.07 });
 function boulderGeometry() {
   return bake([
-    part(new THREE.IcosahedronGeometry(0.42, 3), { at: [0, 0.22, 0], scale: [1.15, 0.85, 1], color: '#5f6580', top: '#b9bdc4', rough: 0.12 }),
-    part(new THREE.IcosahedronGeometry(0.24, 3), { at: [0.48, 0.12, 0.14], color: '#666c86', top: '#b0b5be', rough: 0.12 }),
-  ]);
+    chipped(0.42, [0, 0.2, 0], [1.15, 0.9, 1], ['#5f6580', '#b9bdc4']),
+    chipped(0.16, [0.72, 0.06, 0.1], [1, 0.8, 1.1], ['#666c86', '#b0b5be']),
+  ], true);
 }
 
 // A floating mountain with a real hollow in it. The mouth faces +z.
@@ -596,10 +835,10 @@ function caveGeometry() {
   const g = sculpt(list, { cell: 0.2, rough: 0.09 }).toNonIndexed();
   return bake([
     { position: g.attributes.position.array, color: g.attributes.color.array },
-    ...treeParts(false, LEAF.plum, [2.1, 0.35, 0.9], 1.0),
-    ...treeParts(true, LEAF.gold, [-2.2, 0.35, 0.7], 0.85),
-    ...Array.from({ length: 18 }, (_, i) => fluff([Math.cos(i * 0.349) * 2.75, 0.02, 0.1 + Math.sin(i * 0.349) * 2.45], 0.4 + 0.1 * Math.sin(i * 5), LEAF.moss, { n: 4, detail: 1 })).flat(),
-    part(new THREE.IcosahedronGeometry(0.26, 0), { at: [0.95, 0.5, 1.7], color: '#666c86', top: '#b0b5be', rough: 0.2 }),
+    ...treeParts(false, LEAF.teal, [2.1, 0.35, 0.9], 1.0),
+    ...treeParts(true, LEAF.leaf, [-2.2, 0.35, 0.7], 0.85),
+    ...Array.from({ length: 38 }, (_, i) => { const a = i * 0.16535, r = 0.32 + 0.07 * Math.sin(i * 5); return foliage([[Math.cos(a) * 2.72, -0.06, 0.1 + Math.sin(a) * 2.42, r, r * 0.62]], TURF, { leaf: 0.15, detail: 1 }); }),
+    part(new THREE.IcosahedronGeometry(0.26, 0), { at: [1.85, 0.4, 1.75], color: '#666c86', top: '#b0b5be', rough: 0.2 }),
   ]);
 }
 
@@ -630,17 +869,18 @@ export function createArena(scene) {
   group.name = 'arena';
   scene.add(group);
 
-  const uTime = { value: 0 }, uFlash = { value: 0 };
+  const uTime = { value: 0 }, uFlash = { value: 0 }, uSea = { value: 0 };
   const ringUniforms = { uTime, uRadius: { value: 9 }, uDanger: { value: 0 } };
 
   // Sky and haze. Fog starts beyond the island, so it only softens the far islets.
-  scene.background = new THREE.Color('#5f7092');
-  scene.fog = new THREE.Fog('#5f7092', 34, 105);
-  group.add(makeSky({ uTime, uFlash }));
+  scene.background = new THREE.Color(LOOK.fog);
+  scene.fog = new THREE.Fog(LOOK.fog, 34, 105);
+  const sky = makeSky({ uTime, uFlash, uSea });
+  group.add(sky);
 
   // Lights.
-  const hemi = new THREE.HemisphereLight('#c4d2f2', '#6d6480', 1.5);
-  const sun = new THREE.DirectionalLight('#ffe6c4', 2.9);
+  const hemi = new THREE.HemisphereLight(...LOOK.hemi);
+  const sun = new THREE.DirectionalLight(...LOOK.sun);
   sun.position.copy(SUN_DIR).multiplyScalar(26);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -654,16 +894,15 @@ export function createArena(scene) {
   sun.shadow.radius = 3;
   group.add(hemi, sun, sun.target);
 
-  // Matte vertex-coloured material; `sway` bends with height, `bob` floats up and down.
-  const matte = (sway = 0, bob = 0) => {
+  // Matte vertex-coloured material; `sway` bends with height, `bob` floats up and down, `glow` lights crystals softly from inside.
+  const matte = (sway = 0, bob = 0, glow = null) => {
     const m = new THREE.MeshLambertMaterial({ vertexColors: true });
-    if (sway || bob) {
-      const uSway = { value: sway }, uBob = { value: bob };
+    if (sway || bob || glow) {
+      const uSway = { value: sway }, uBob = { value: bob }, uGlow = { value: new THREE.Color(glow ?? '#000000').multiplyScalar(LOOK.glow) };
+      m.customProgramCacheKey = () => (glow ? 'gem' : 'life');
       m.onBeforeCompile = (shader) => {
-        shader.uniforms.uTime = uTime;
-        shader.uniforms.uSway = uSway;
-        shader.uniforms.uBob = uBob;
-        shader.vertexShader = 'uniform float uTime, uSway, uBob;\n' + shader.vertexShader.replace(
+        Object.assign(shader.uniforms, { uTime, uSway, uBob, uGlow });
+        shader.vertexShader = 'uniform float uTime, uSway, uBob;\n' + (glow ? 'attribute float heart;\nvarying float vHeart, vBeat;\n' : '') + shader.vertexShader.replace(
           '#include <begin_vertex>',
           /* glsl */ `#include <begin_vertex>
           #ifdef USE_INSTANCING
@@ -672,7 +911,16 @@ export function createArena(scene) {
             transformed.x += sin(uTime * 1.2 + lifePhase) * lifeBend;
             transformed.z += cos(uTime * 0.9 + lifePhase) * lifeBend * 0.7;
             transformed.y += sin(uTime * 0.45 + lifePhase) * uBob;
+            ${glow ? 'vHeart = heart; vBeat = lifePhase;' : ''}
           #endif`
+        );
+        if (glow) shader.fragmentShader = 'uniform vec3 uGlow;\nuniform float uTime;\nvarying float vHeart, vBeat;\n' + shader.fragmentShader.replace(
+          '#include <emissivemap_fragment>',
+          /* glsl */ `#include <emissivemap_fragment>
+          // Brightest low in the heart of each crystal and on the faces turned to the viewer, fading to a clear tip.
+          float facing = abs(dot(normalize(normal), normalize(vViewPosition)));
+          float deep = (vHeart - 0.3) / 0.34;
+          totalEmissiveRadiance += uGlow * (0.12 + exp(-deep * deep) * (0.25 + 0.75 * facing * facing)) * (0.9 + 0.1 * sin(uTime * 0.8 + vBeat * 3.0));`
         );
       };
     }
@@ -725,59 +973,77 @@ export function createArena(scene) {
   grass.receiveShadow = rock.receiveShadow = true;
   group.add(grass, rock);
 
-  const fringe = [], greens = ['#6fb489', '#9cc777', '#4f9c8c', '#c9cf74', '#e39ab4'], greys = ['#9fb4b8', '#7fb3a8', '#b7b9cc', '#d9b98a', '#a99fce'];
-  for (let i = 0; i < 150; i++) {
-    const a = (i / 150) * TAU + between(-0.02, 0.02), r = edgeRadius(a) + between(-0.22, 0.1), x = Math.cos(a) * r, z = Math.sin(a) * r;
-    const list = rng() < rocky(x, z) ? greys : greens;
-    fringe.push({ x, z, y: between(-0.34, -0.12), ry: rng() * TAU, s: between(0.55, 1.1), color: list[(rng() * list.length) | 0] });
-  }
-  scatter(bake([...fluff([0, 0, 0], 0.42, ['#8f97a8', '#ffffff'], { n: 5, detail: 1 }), ...fluff([0.36, -0.08, 0.05], 0.26, ['#8f97a8', '#ffffff'], { n: 3, detail: 1 })]), matte(0.03), fringe, { receive: true });
-
-  // Tall props, all outside radius 9.3 and none taller than about 2.
+  // Props around the rim, all outside radius 9. Each has its own stretch of edge, so nothing grows into its neighbour.
+  // [what, colour, angle, size]
+  const RIM = [
+    ['bush', 'moss', 0.06, 0.85], ['bush', 'gold', 0.19, 0.75], ['round', 'leaf', 0.34, 1], ['tall', 'teal', 0.5, 0.95], ['mushroom', '', 0.6, 1], ['bush', 'moss', 0.71, 0.8], ['mushroom', '', 0.82, 0.75],
+    ['tall', 'teal', 0.93, 0.92], ['lantern', '', 1.04, 0.95], ['bush', 'rose', 1.15, 0.75], ['round', 'gold', 1.29, 0.95], ['bush', 'moss', 1.43, 0.85], ['stones', '', 1.55, 1], ['crystal', 'rose', 1.66, 0.7],
+    ['boulder', '', 1.79, 0.9], ['spire', '', 1.95, 1], ['crystal', 'blue', 2.12, 0.95], ['bush', 'rose', 2.25, 0.7], ['boulder', '', 2.38, 0.75], ['stones', '', 2.5, 0.85], ['spire', '', 2.64, 0.8], ['crystal', 'rose', 2.79, 0.6],
+    ['tall', 'teal', 2.93, 0.9], ['crystal', 'blue', 3.07, 0.8], ['lantern', '', 3.17, 0.95], ['bush', 'gold', 3.28, 0.75], ['spire', '', 3.44, 1.05], ['crystal', 'rose', 3.6, 0.75], ['boulder', '', 3.73, 0.95], ['stones', '', 3.85, 1],
+    ['crystal', 'blue', 3.97, 1], ['spire', '', 4.13, 0.85], ['boulder', '', 4.27, 0.7], ['crystal', 'rose', 4.38, 0.6], ['stones', '', 4.49, 0.8], ['bush', 'rose', 4.6, 0.8], ['mushroom', '', 4.71, 1.05], ['bush', 'moss', 4.81, 0.8],
+    ['round', 'rose', 4.95, 1], ['tall', 'teal', 5.11, 0.9], ['lantern', '', 5.21, 0.95], ['bush', 'gold', 5.31, 0.7], ['round', 'leaf', 5.45, 0.9], ['tall', 'teal', 5.6, 0.95], ['mushroom', '', 5.7, 0.9], ['bush', 'moss', 5.8, 0.8],
+    ['tall', 'plum', 5.91, 0.85], ['round', 'leaf', 6.06, 0.92], ['mushroom', '', 6.18, 0.8],
+  ];
+  // How far from the middle each kind stands, and how much floor it covers.
+  const STAND = { bush: [9.92, 0.52], round: [9.98, 0.17], tall: [9.98, 0.17], mushroom: [9.85, 0.24], lantern: [9.8, 0.22], crystal: [9.92, 0.5], boulder: [10, 0.75], spire: [9.92, 0.75], stones: [9.92, 0.42] };
+  const placed = [];
+  const clear = (x, z, r) => placed.every((p) => Math.hypot(p.x - x, p.z - z) > p.r + r);
+  const rim = (what, hue = '') => RIM.filter((p) => p[0] === what && p[1] === hue).map(([, , a, s]) => {
+    // Boulders point their small companion inwards, spires stand side by side along the edge.
+    const at = polar(a, STAND[what][0], { s }), ry = what === 'boulder' ? Math.PI - a : what === 'spire' ? -Math.PI / 2 - a : at.ry;
+    placed.push({ x: at.x, z: at.z, r: STAND[what][1] * s });
+    return { ...at, ry, a };
+  });
   const shadowed = { cast: true, receive: true };
-  const prop = (list, r0, r1, s0, s1) => list.map((a) => polar(a, between(r0, r1), { s: between(s0, s1) }));
-  const grove = (round, hue, spots, s0, s1) => scatter(bake(treeParts(round, LEAF[hue])), matte(0.012), prop(spots, 9.95, 10.02, s0, s1), shadowed);
-  grove(true, 'rose', [0.35, 5.0, 6.1], 0.9, 1.05);
-  grove(true, 'gold', [1.3, 5.45], 0.88, 1.0);
-  grove(false, 'teal', [0.52, 2.95, 5.62], 0.85, 1.0);
-  grove(false, 'plum', [0.98, 5.17, 5.93], 0.82, 1.0);
-  scatter(spireGeometry(), still, prop([1.85, 2.75, 3.4, 4.2], 9.85, 10.0, 0.75, 1.1), shadowed);
-  scatter(boulderGeometry(), still, prop([1.68, 2.05, 2.55, 3.1, 3.72, 4.08, 4.36, 4.72], 9.75, 10.0, 0.6, 1.05), shadowed);
-  scatter(bushGeometry(LEAF.moss), matte(0.05), prop([0.1, 0.75, 1.42, 4.9, 5.8], 9.85, 9.98, 0.75, 1.05), shadowed);
-  scatter(bushGeometry(LEAF.gold), matte(0.05), prop([0.2, 3.25, 5.3], 9.85, 9.98, 0.7, 0.95), shadowed);
-  scatter(bushGeometry(LEAF.rose), matte(0.05), prop([1.15, 2.32, 4.62], 9.85, 9.98, 0.65, 0.9), shadowed);
-  scatter(mushroomGeometry(), still, prop([0.62, 0.92, 1.0, 1.48, 4.82, 5.07, 5.52, 6.0, 6.2], 9.68, 10.0, 0.6, 1.15), shadowed);
-  const crystalMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#5fb4c8', emissiveIntensity: 0.32 });
-  const roseMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#c0569c', emissiveIntensity: 0.32 });
+  for (const [what, hue] of [['round', 'leaf'], ['round', 'rose'], ['round', 'gold'], ['tall', 'teal'], ['tall', 'plum']]) scatter(bake(treeParts(what === 'round', LEAF[hue])), matte(0.012), rim(what, hue), shadowed);
+  for (const hue of ['moss', 'gold', 'rose']) scatter(bushGeometry(LEAF[hue]), matte(0.05), rim('bush', hue), shadowed);
+  scatter(spireGeometry(), still, rim('spire'), shadowed);
+  scatter(boulderGeometry(), still, rim('boulder'), shadowed);
+  scatter(mushroomGeometry(), still, rim('mushroom'), shadowed);
+  const BLUE = '#2f9fd0', ROSE = '#c04fae';
+  const crystalMat = matte(0, 0, BLUE), roseMat = matte(0, 0, ROSE);
   const crystals = bake(crystalParts(), true), roses = bake(crystalParts([0, 0, 0], 1, ROSE_CRYSTAL), true);
-  scatter(crystals, crystalMat, prop([2.2, 3.08, 3.95, 4.5], 9.85, 10.0, 0.75, 1.05), shadowed);
-  scatter(roses, roseMat, prop([1.7, 3.62, 4.34], 9.85, 10.0, 0.55, 0.8), shadowed);
-  const lanterns = [1.17, 2.4, 3.6, 5.05, 6.18].map((a) => polar(a, 9.75, { s: 0.95 }));
+  const blueRim = rim('crystal', 'blue'), roseRim = rim('crystal', 'rose'), lanterns = rim('lantern');
+  scatter(crystals, crystalMat, blueRim, shadowed);
+  scatter(roses, roseMat, roseRim, shadowed);
   scatter(lanternGeometry(), still, lanterns, shadowed);
-  const glowBase = new THREE.Color('#ffc36b');
-  const glowMat = new THREE.MeshBasicMaterial({ color: glowBase });
-  scatter(new THREE.CylinderGeometry(0.115, 0.09, 0.26, 6).translate(0, 0.78, 0), glowMat, lanterns);
+  const glass = new THREE.CylinderGeometry(0.115, 0.09, 0.26, 12).translate(0, 0.78, 0), glowMat = makeLampGlass(uTime);
+  scatter(glass, glowMat, lanterns);
+  const halos = [];
+  const shine = (list, color, up, size, power, pool) => list.forEach(({ x, y = 0, z, s, beat, bob }) => {
+    halos.push({ x, y: y + up * s, z, size: size * s, color, power, beat, bob });
+    if (pool) halos.push({ x, y: 0.03, z, size: pool * s, color, power: power * 0.8, flat: true });
+  });
+  shine(lanterns, '#ffe6bd', 0.78, 0.75, 0.33, 1.7);
+  shine(blueRim, '#4fc0ee', 0.55, 1.05, 0.26, 1.3);
+  shine(roseRim, '#e070cc', 0.55, 1.05, 0.26, 1.3);
 
   // Small ground bits. Inside radius 9 everything stays under 0.15 high.
   const stones = [];
   const stoneColors = ['#a3abb5', '#8d94a4', '#b9bcbd', '#8a86a6'];
   const stoneColor = () => stoneColors[(rng() * stoneColors.length) | 0];
-  for (let i = 0; i < 54; i++) {
-    stones.push(polar((i / 54) * TAU + between(-0.02, 0.02), between(9.08, 9.16), {
-      s: between(0.13, 0.2), sy: 0.42, sz: between(0.75, 1), color: stoneColor(),
-    }));
+  // A few loose groups right out by the edge.
+  for (const { a, s } of rim('stones')) {
+    for (const [da, r, size] of [[0, 9.95, 0.21], [0.032, 9.7, 0.11], [-0.03, 10.12, 0.09]]) stones.push(polar(a + da * s, r, { s: size * s, sy: 0.7, sz: between(0.8, 1), color: stoneColor() }));
   }
   // Most loose stones, and all the flat slabs, lie on the rocky half.
-  for (let i = 0; i < 150; i++) {
-    const inside = i < 110, slab = i % 6 === 0;
-    const p = polar(rng() * TAU, inside ? 1.6 + 7.2 * Math.sqrt(rng()) : between(9.4, 10.2));
-    if (rng() > 0.1 + 0.9 * rocky(p.x, p.z) || (slab && rocky(p.x, p.z) < 0.9)) continue;
-    stones.push({ ...p, s: slab ? between(0.22, 0.42) : between(0.04, inside ? 0.11 : 0.24), sy: slab ? 0.16 : 0.6, sz: between(0.7, 1), color: stoneColor() });
+  for (let i = 0; i < 110; i++) {
+    const slab = i % 6 === 0, p = polar(rng() * TAU, 1.6 + 7.2 * Math.sqrt(rng())), s = slab ? between(0.22, 0.42) : between(0.04, 0.11);
+    if (rng() > 0.1 + 0.9 * rocky(p.x, p.z) || (slab && rocky(p.x, p.z) < 0.9) || !clear(p.x, p.z, s * 1.2)) continue;
+    placed.push({ x: p.x, z: p.z, r: s * 1.2 });
+    stones.push({ ...p, s, sy: slab ? 0.16 : 0.6, sz: between(0.7, 1), color: stoneColor() });
   }
-  scatter(
-    bake([part(new THREE.IcosahedronGeometry(1, 1), { color: '#d8d8d8', top: '#ffffff', rough: 0.22 })]),
-    still, stones, shadowed
-  );
+  scatter(bake([chipped(1, [0, 0, 0], [1, 1, 1], ['#d8d8d8', '#ffffff'])], true), still, stones, shadowed);
+
+  // The mossy hem ducks below the ground wherever something is planted.
+  const fringe = [], greens = ['#6fb489', '#9cc777', '#4f9c8c', '#c9cf74', '#e39ab4'], greys = ['#9fb4b8', '#7fb3a8', '#b7b9cc', '#d9b98a', '#a99fce'];
+  for (let i = 0; i < 150; i++) {
+    const a = (i / 150) * TAU + between(-0.02, 0.02), r = edgeRadius(a) + between(-0.22, 0.1), x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const list = rng() < rocky(x, z) ? greys : greens;
+    const s = between(0.55, 1.1), y = between(-0.34, -0.12);
+    fringe.push({ x, z, y: clear(x, z, 0.6 * s) ? y : -0.42 * s - 0.04, ry: rng() * TAU, s, color: list[(rng() * list.length) | 0] });
+  }
+  scatter(bake([foliage([[0, 0, 0, 0.4, 0.3], [0.36, -0.08, 0.05, 0.27, 0.2]], ['#8f97a8', '#ffffff'], { leaf: 0.17, detail: 1 })]), matte(0.03), fringe, { receive: true });
 
   const tufts = [];
   for (let i = 0; i < 520; i++) {
@@ -785,21 +1051,26 @@ export function createArena(scene) {
     // Square root spread leans outwards, which leaves the middle calm.
     const r = inside ? 2 + 6.8 * Math.sqrt(rng()) : between(9.35, 10.3);
     const p = polar(rng() * TAU, r, { s: inside ? between(0.65, 1.2) : between(1, 2.3) });
-    if (rng() > 0.05 + rocky(p.x, p.z)) tufts.push(p);
+    if (rng() < 0.05 + rocky(p.x, p.z) || !clear(p.x, p.z, 0.07 * p.s)) continue;
+    placed.push({ x: p.x, z: p.z, r: 0.07 * p.s });
+    tufts.push(p);
   }
   scatter(tuftGeometry(), matte(1.6), tufts, { receive: true });
 
-  const flowers = [];
+  const flowers = [], sow = seeded(5), spread = (a, b) => a + sow() * (b - a);
   const petals = ['#fff3dc', '#ff9fb6', '#ffd75e', '#b9a5ff', '#ffb27a'];
   for (let i = 0; i < 64; i++) {
     const inside = i < 38;
-    const a = rng() * TAU, r0 = inside ? between(4.6, 8.4) : between(9.5, 10.1);
+    const a = sow() * TAU, r0 = inside ? spread(4.6, 8.4) : spread(9.5, 10.1);
     const color = petals[i % petals.length];
     for (let k = 0; k < 5; k++) {
-      const x = Math.cos(a) * r0 + between(-0.36, 0.36), z = Math.sin(a) * r0 + between(-0.36, 0.36);
+      const x = Math.cos(a) * r0 + spread(-0.36, 0.36), z = Math.sin(a) * r0 + spread(-0.36, 0.36);
       const r = Math.hypot(x, z);
       if (rocky(x, z) > 0.3 || (!inside && (r < 9.35 || r > 10.2))) continue;
-      flowers.push({ x, z, ry: rng() * TAU, s: inside ? between(0.8, 1.1) : between(1.1, 1.9), color });
+      const s = inside ? spread(0.8, 1.1) : spread(1.1, 1.9);
+      if (!clear(x, z, 0.08 * s)) continue;
+      placed.push({ x, z, r: 0.08 * s });
+      flowers.push({ x, z, ry: sow() * TAU, s, color });
     }
   }
   scatter(flowerGeometry(), matte(1.2), flowers, { receive: true });
@@ -810,24 +1081,25 @@ export function createArena(scene) {
     [4.05, 31, -8, 1.1], [4.9, 48, -2, 2.0], [5.7, 36, -9, 1.2],
   ].map(([a, r, y, s]) => polar(a, r, { y, s }));
   scatter(isletGeometry(rng), matte(0, 0.35), islets);
+  scatter(isletCrystals(), matte(0, 0.35, BLUE), islets);
+  shine(islets.map((i) => ({ x: i.x + (0.55 * Math.cos(i.ry) + 1.1 * Math.sin(i.ry)) * i.s, y: i.y, z: i.z + (1.1 * Math.cos(i.ry) - 0.55 * Math.sin(i.ry)) * i.s, s: i.s * 0.6, beat: i.x * 0.7 + i.z * 0.9, bob: 0.35 * i.s })), '#4fc0ee', 0.55, 1.1, 0.24);
 
   // One floating mountain has a small cave with a lantern by its mouth. Scenery only.
   const cave = { x: -11.5, y: -1.6, z: -22, ry: 0.42, s: 1.35 };
   scatter(caveGeometry(), still, [cave]);
-  const porch = new THREE.Vector3(1.05, 0.42, 2.1).applyAxisAngle(new THREE.Vector3(0, 1, 0), cave.ry).multiplyScalar(cave.s);
-  const lamp = [{ x: cave.x + porch.x, y: cave.y + porch.y, z: cave.z + porch.z, s: 1.1 }];
-  scatter(lanternGeometry(), still, lamp);
-  scatter(new THREE.CylinderGeometry(0.115, 0.09, 0.26, 6).translate(0, 0.78, 0), glowMat, lamp);
-
-  // Crystals growing around the cave, on the far islets, and drifting free in the storm.
+  // Everything here stands on the mountain's real surface: x, height, z in its own space.
   const near = (x, y, z, s, ry) => { const v = new THREE.Vector3(x, y, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), cave.ry).multiplyScalar(cave.s); return { x: cave.x + v.x, y: cave.y + v.y, z: cave.z + v.z, s: s * cave.s, ry }; };
-  const drift = matte(0, 0.35);
-  drift.emissive.set('#5fb4c8'); drift.emissiveIntensity = 0.32;
-  scatter(crystals, crystalMat, [near(-1.35, 0.3, 1.75, 1.0, 0.4), near(1.55, 0.35, 1.2, 0.8, 2), near(2.45, 0.2, -0.2, 1.3, 1), near(-0.95, 2.6, -0.2, 0.75, 3), near(0.1, 0.35, 0.2, 0.5, 5)]);
-  scatter(roses, roseMat, [near(0.75, 0.3, 2.2, 0.6, 1), near(-2.55, 0.25, 1.4, 0.8, 4), near(1.05, 1.9, -0.1, 0.8, 2)]);
-  scatter(crystals, drift, [
-    ...islets.map((i, n) => ({ x: i.x + 0.9 * i.s, y: i.y, z: i.z + 1.1 * i.s, s: i.s * 0.9, ry: n })),
-  ]);
+  const lamp = [near(1.25, 0.32, 1.75, 0.82, 0.4)];
+  scatter(lanternGeometry(), still, lamp);
+  scatter(glass, glowMat, lamp);
+  shine(lamp, '#ffe6bd', 0.78, 0.85, 0.33);
+  const caveBlue = [near(-1.35, 0.38, 1.75, 0.75, 0.4), near(2.5, 0.28, -0.05, 0.5, 1), near(-0.8, 2.86, -0.3, 0.5, 3), near(0, 0.2, 0.2, 0.45, 5)];
+  const caveRose = [near(0.75, 0.2, 2.2, 0.5, 1), near(-2.1, 0.22, 1.72, 0.4, 4), near(1.2, 1.68, -0.7, 0.5, 2)];
+  scatter(crystals, crystalMat, caveBlue);
+  scatter(roses, roseMat, caveRose);
+  shine(caveBlue, '#4fc0ee', 0.55, 1.05, 0.24);
+  shine(caveRose, '#e070cc', 0.55, 1.05, 0.24);
+  group.add(makeHalos(halos, uTime));
   const embers = makeDots(36, rng, ringUniforms, '#b8fff2', 0.16, /* glsl */ `
     float life = fract(seed.z + uTime * (0.04 + 0.05 * seed.w));
     p = vec3((seed.x - 0.5) * 7.0, life * 5.0, (seed.y - 0.35) * 5.0);
@@ -844,8 +1116,10 @@ export function createArena(scene) {
     const low = [], far = [];
     for (let i = 0; i < 9; i++) {
       const a = ((i * 2 + shape + between(-0.3, 0.3)) / 18) * TAU;
-      low.push(polar(a, between(14, 27), { y: between(-15, -9.5), s: between(1.5, 2.9), sy: 0.85 }));
-      far.push(polar(a + 0.2, between(38, 64), { y: between(-19, -3), s: between(3, 5.5), sy: 0.8 }));
+      low.push(polar(a, between(13, 20), { y: between(-15, -11.5), s: between(1.5, 2.6), sy: 0.85 }));
+      // Far ones pass either underneath the floating islands or well behind them.
+      const under = i % 2 === 0;
+      far.push(polar(a + 0.2, under ? between(38, 60) : between(68, 82), { y: under ? between(-22, -17.5) : between(-13, -2), s: between(3, 5.5), sy: 0.8 }));
     }
     scatter(geo, cloudMat, low, { parent: lowClouds });
     scatter(geo, cloudMat, far, { parent: farClouds });
@@ -862,6 +1136,15 @@ export function createArena(scene) {
     p = vec3(cos(a) * r, 0.4 + seed.z * 3.2 + sin(uTime * 0.4 + seed.w * 40.0) * 0.35, sin(a) * r);
     p.x += sin(uTime * 0.3 + seed.z * 30.0) * 0.4;
     fade = 0.55 * (0.5 + 0.5 * sin(uTime * 0.8 + seed.w * 50.0));
+  `));
+
+  // Fireflies wandering between the trees, blinking slowly. Kept to the rim so they never look like something to pick up.
+  group.add(makeDots(46, seeded(11), ringUniforms, '#e6ffb8', 0.13, /* glsl */ `
+    float a = seed.x * 6.28318 + sin(uTime * 0.13 + seed.w * 30.0) * 0.12;
+    float r = 9.5 + seed.y * 2.2 + sin(uTime * 0.31 + seed.z * 25.0) * 0.3;
+    p = vec3(cos(a) * r, 0.35 + seed.z * 2.0 + sin(uTime * 0.7 + seed.x * 40.0) * 0.22, sin(a) * r);
+    float blink = 0.5 + 0.5 * sin(uTime * (0.7 + 0.5 * seed.y) + seed.w * 50.0);
+    fade = 0.9 * blink * blink;
   `));
 
   // Danger zone.
@@ -889,16 +1172,21 @@ export function createArena(scene) {
     wall.scale.set(radius, 1, radius);
   }
 
+  // Phones: clouds below the island. The sky is then drawn last, so nothing is painted where the island covers it.
+  function setSea(on) {
+    uSea.value = on ? 1 : 0;
+    sky.renderOrder = on ? 1000 : -1000;
+  }
+
   function update(dt, t) {
     uTime.value = t;
     // One gentle double glow in the clouds roughly every eleven seconds.
     const beat = t % 11.3;
     uFlash.value = Math.exp(-(((beat - 6) / 0.16) ** 2)) * 0.7 + Math.exp(-(((beat - 6.6) / 0.35) ** 2));
-    hemi.intensity = 1.5 + uFlash.value * 0.15;
+    hemi.intensity = LOOK.hemi[2] + uFlash.value * 0.15;
     lowClouds.rotation.y = t * 0.008;
     farClouds.rotation.y = t * 0.004;
-    glowMat.color.copy(glowBase).multiplyScalar(0.96 + 0.05 * Math.sin(t * 2.1) + 0.03 * Math.sin(t * 5.3));
   }
 
-  return { group, update, setRing };
+  return { group, update, setRing, setSea };
 }

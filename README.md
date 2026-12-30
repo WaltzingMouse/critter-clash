@@ -9,9 +9,9 @@ A 3D critter battle game that runs in your browser.
 Pick your critter, then fight.
 
 - Move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>
-- Use your move with <kbd>Space</kbd>
-- Apples recharge you
-- Crystals power you up
+- Use your move with <kbd>Space</kbd> (as Scratch, press it again underground to pop up)
+- Mangoes charge your move twice as fast for 3 seconds
+- Crystals supercharge you
 
 To play offline, download `critter-clash.html` and open it.
 

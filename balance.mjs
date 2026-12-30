@@ -4,7 +4,7 @@ import { createSim, KINDS } from './src/sim.js';
 const N = Number(process.argv[2] || 1500);
 
 // Four kinds of player, from hands-off to busy.
-const STYLES = ['only watches', 'uses the move', 'move + apples', 'move + apples + a bit slow'];
+const STYLES = ['stands still', 'uses the move', 'move + mangoes', 'move + mangoes + a bit slow'];
 function play(a, b, style) {
   const s = createSim(a, b);
   let think = 0;
@@ -13,9 +13,9 @@ function play(a, b, style) {
     const [me, foe] = s.f, d = Math.hypot(me.x - foe.x, me.z - foe.z);
     if ((think -= 1 / 60) <= 0) {
       think = style === 3 ? 0.7 : 0.2;
-      if (style > 0 && d < 8) s.use();
-      const apple = s.snacks[0];
-      if (style > 1 && apple && me.spCd > 0.5) s.guide(apple.x, apple.z, false);
+      if (style > 0 && d < 8 && me.state !== 'special') s.use();
+      const mango = s.snacks[0];
+      if (style > 1 && mango && me.spCd > 0.5) s.guide(mango.x, mango.z, false);
     }
     for (const f of s.f) if (![f.x, f.y, f.z, f.hp, f.face].every(Number.isFinite)) throw new Error('bad number in ' + f.kind);
     s.events.length = 0;
