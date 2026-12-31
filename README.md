@@ -4,6 +4,8 @@ A 3D critter battle game that runs in your browser.
 
 **[Play it here](https://waltzingmouse.github.io/critter-clash/)**
 
+Best played on a computer, with a keyboard or mouse, not yet designed with phones in mind.
+
 ## How to play
 
 Pick your critter, then fight.
