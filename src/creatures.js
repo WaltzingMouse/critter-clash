@@ -7,7 +7,35 @@ import { clumps, cobbles, scales } from './coat.js';
 const ball = new THREE.SphereGeometry(1, 20, 14), tooth = new THREE.ConeGeometry(1, 1, 10);
 // A six-sided crystal, one unit long, base at the origin.
 const RATLID = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, 1.12);
-const SHARD = new THREE.LatheGeometry([[0, -0.15], [0.7, -0.15], [1, 0.62], [0, 1]].map(([x, y]) => new THREE.Vector2(x, y)), 6);
+export const SHARD = new THREE.LatheGeometry([[0, -0.15], [0.7, -0.15], [1, 0.62], [0, 1]].map(([x, y]) => new THREE.Vector2(x, y)), 6);
+// Boulder's gold crystal, on his back and where it bursts from the ground: dark amber at the root, clearing to pale honey at the tip,
+// with a deep middle and light caught along its edges. emissiveIntensity is how strongly it lights up from within: at full strength
+// it's near dark at the root and climbs through orange and gold to a blazing lemon tip, the way Ember goes from dark legs to bright fire.
+// The golden light in the air round a powered-up crystal's tip.
+export function tipGlow(size) { const o = aura(size); o.material.color.setRGB(1, 1.9, 1.3); o.material.opacity = 0; return o; }
+export function goldShard() {
+  const m = mat(0xffffff, { emissive: 0xff9a1c, emissiveIntensity: 0.1, roughness: 0.38, metalness: 0, flatShading: true });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvUp = clamp((position.y + 0.15) / 1.15, 0.0, 1.0);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <emissivemap_fragment>', `
+      float edge = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.0);
+      float light = clamp(vUp * 1.0 + edge * 0.4 - 0.2, 0.0, 1.0);
+      vec3 amber = mix(vec3(0.07, 0.016, 0.012), vec3(0.52, 0.17, 0.02), smoothstep(0.02, 0.6, light));
+      amber = mix(amber, vec3(1.0, 0.66, 0.2), smoothstep(0.5, 1.0, light));
+      diffuseColor.rgb *= amber;
+      float lit = smoothstep(0.15, 1.2, totalEmissiveRadiance.r), face = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+      vec3 bright = mix(vec3(0.13, 0.02, 0.004), vec3(1.0, 0.2, 0.002), smoothstep(0.08, 0.46, vUp)); // powered up: dark root, orange, gold, blazing lemon tip
+      bright = mix(bright, vec3(2.0, 0.86, 0.01), smoothstep(0.38, 0.74, vUp));
+      bright = mix(bright, vec3(4.2, 3.3, 0.16), smoothstep(0.68, 1.0, vUp)) * (0.6 + 0.4 * face + 0.3 * edge);
+      float hold = lit;
+      totalEmissiveRadiance = mix(totalEmissiveRadiance * (0.12 + 0.88 * light), bright, lit);
+      #ifdef USE_COLOR
+        totalEmissiveRadiance *= vColor * vColor; hold *= vColor.r * vColor.r;
+      #endif
+      diffuseColor.rgb *= 1.0 - 0.75 * hold; // lit from within: daylight on top would only wash the gold out`);
+  };
+  return m;
+}
 const mat = (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.62, ...extra });
 const BLACK = 0x1b1420, BONE = 0xf1e6cc;
 const black = mat(BLACK), bone = mat(BONE);
@@ -352,7 +380,7 @@ export function buildCritter(kind) {
   root.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(all);
 
-  const power = { value: 0 }, glows = []; // glows: [material, colour, extra brightness when powered up]
+  const power = { value: 0 }, tips = [], glows = []; // glows: [material, colour, extra brightness when powered up]
   const skin = mat(0xffffff, { vertexColors: true }), hide = skin.clone(), skins = [skin, hide], lit = new THREE.MeshBasicMaterial({ color: GLOW[kind] });
   const eyes = [], whisk = { time: { value: 0 }, drag: { value: new THREE.Vector3() } };
   // A skin that bends with the skeleton.
@@ -378,6 +406,7 @@ export function buildCritter(kind) {
   }
 
   let maw = null;
+  const shards = []; // the ones on Boulder's back, which a crystal roll sheds
   const halos = [], low = { value: 0 }, trail = { value: new THREE.Vector3() }; // low: how far the fire has died down, trail: how far the tail's flames lag behind
   if (kind === 'ember') {
     const fire = wrap(keep('flames', () => flames(FIRE.flatMap(([bone, at, way, wide]) => (at[0] ? [1, -1] : [1]).map((q) => [names.indexOf(bone), [at[0] * q, at[1], at[2]], [way[0] * q, way[1], way[2]], wide, bone.startsWith('tail') ? 1 : 0])))), burning(FLICKER, power, low, trail));
@@ -413,12 +442,16 @@ export function buildCritter(kind) {
     eyes.push(carry('head', eye3(body, lit, 0, 1.42, 0.79, 0.13, 0.085, 0, 0, true)));
     for (const l of legs) if (!l.fist) l.foot = foot('stump', { cell: 0.028, relief: RELIEF.stump });
     // Gold shards breaking out of the stone: [bone, base, direction, length, width].
-    const gold = mat(0xffc648, { emissive: 0xd97a00, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.15, flatShading: true }); glows.push([gold, 0.55, 1.9]);
+    const gold = goldShard(); glows.push([gold, 0.1, 1.5]);
     const up = new THREE.Vector3(0, 1, 0);
     const shard = (bone, at, dir, long, wide) => {
       const o = part(body, SHARD, gold, ...at, wide, long, wide);
       o.quaternion.setFromUnitVectors(up, new THREE.Vector3(...dir).normalize());
-      carry(bone, o);
+      carry(bone, o); if (bone !== 'core') return;
+      shards.push(o);
+      if (long < 0.45) return;
+      const tip = tipGlow(long * 1.7); tip.position.copy(o.position).addScaledVector(new THREE.Vector3(...dir).normalize(), long * 0.85); // light hanging round the bigger tips
+      bones[bone].add(tip); o.userData.tip = tip; tips.push(tip);
     };
     shard('core', [0, 1.78, -0.46], [0, 1, -0.5], 0.82, 0.16);
     shard('core', [0.05, 1.45, -0.62], [0.1, 0.7, -1], 0.5, 0.12);
@@ -466,7 +499,7 @@ export function buildCritter(kind) {
     }
   }
   // 0 to 1: how brightly the crystal's charge shows in this creature's own accents.
-  const calmEye = lit.color.clone(), charge = (v) => { power.value = v; lit.color.copy(calmEye).multiplyScalar(1 + v * 0.8); for (const [m, low, extra] of glows) m.emissiveIntensity = low + extra * v; };
-  return { root, body, bones, spine, legs, eyes, skins, whisk, charge, maw, halos, low, trail };
+  const calmEye = lit.color.clone(), charge = (v) => { power.value = v; lit.color.copy(calmEye).multiplyScalar(1 + v * 0.8); for (const [m, low, extra] of glows) m.emissiveIntensity = low + extra * v; for (const o of tips) o.material.opacity = 0.42 * v; };
+  return { root, body, bones, spine, legs, eyes, skins, whisk, charge, maw, halos, low, trail, shards };
 }
 export const FLICKER = { value: 0 };

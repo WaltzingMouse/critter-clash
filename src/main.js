@@ -4,6 +4,7 @@ import { buildCritter, FLICKER } from './creatures.js';
 import { brewing, move } from './motion.js';
 import { fireTime, makeFireball, makeSparks } from './fireball.js';
 import { createSim, KINDS, RULES, SIZE } from './sim.js';
+import { makeCrystals } from './crystals.js';
 import { audio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -70,8 +71,11 @@ function tunnel(f) {
 }
 const waves = [];
 const ringGeo = new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2);
+const rings = [];
 function wave(x, z, size, color, life = 0.4, shrink = false) {
-  const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  // Used rings are kept and used again: rebuilding one can make a slower computer stutter right as you press or pick something up.
+  const m = rings.pop() || new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  m.material.color.set(color); m.material.opacity = 1;
   m.position.set(x, 0.09, z); m.scale.setScalar(0.01);
   scene.add(m); waves.push({ m, size, life, t: 0, shrink });
 }
@@ -90,6 +94,20 @@ function brew(c, f, dt) {
   c.gob.visible = true; c.gob.position.copy(atMouth(c)); c.gob.userData.way.copy(nose);
   c.gob.userData.shape(FIRE * (f.big ? 1.45 : 1) * SMALL * (0.3 + 0.7 * full), 0.6, 0.4 + 0.6 * full);
   if (dt > 0) sparks.throw(mouth, 1, { push: pushed.copy(nose).multiplyScalar(0.8), spread: 1, size: 0.06, life: 0.3, wide: 0.07 });
+}
+const crystals = makeCrystals();
+scene.add(crystals.group);
+// The shards on Boulder's back: gone as they burst out of the ground round him, then growing in again as his move recharges.
+function regrow(c, f, dt) {
+  const bare = sim.bare(f), rolling = f.state === 'special';
+  c.shards.forEach((o, i) => {
+    o.userData.long ??= o.scale.clone(); o.userData.full ??= 1;
+    const want = !bare ? 1 : rolling ? 0 : THREE.MathUtils.smoothstep(1 - bare, 0.25 + i * 0.05, 0.6 + i * 0.05);
+    o.userData.full += (want - o.userData.full) * (1 - Math.exp(-(rolling ? 40 : 9) * dt));
+    o.visible = o.userData.full > 0.02;
+    if (o.visible) o.scale.copy(o.userData.long).multiplyScalar(o.userData.full);
+    if (o.userData.tip) o.userData.tip.visible = o.userData.full > 0.6;
+  });
 }
 const guideMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthWrite: false });
 const marker = new THREE.Mesh(ringGeo, guideMat), trail = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), guideMat);
@@ -231,13 +249,18 @@ function handle(e) {
   switch (e.type) {
     case 'hit':
       team[e.side].flash = 1;
-      if (e.by === 'ember') { v.set(e.x, 1, e.z); sparks.throw(v, 26, { spread: 6.5, size: 0.17, life: 0.5, wide: 0.25 }); sparks.throw(v, 5, { spread: 1.2, size: 0.8, life: 0.7, smoke: true, wide: 0.3 }); }
+      if (e.by === 'ember') { v.set(e.x, 1, e.z); sparks.throw(v, 26 + 14 * e.heat, { spread: 6.5 + e.heat, size: 0.17 + 0.05 * e.heat, life: 0.5, wide: 0.25 }); sparks.throw(v, 5, { spread: 1.2, size: 0.8, life: 0.7, smoke: true, wide: 0.3 }); }
       else burst(e.x, 1.1, e.z, LOOK[e.by].color, e.big ? 20 : 9, e.big ? 7 : 4.5);
       if (e.by !== 'ember') burst(e.x, 1.1, e.z, 0xffffff, e.big ? 8 : 4, 4, 0.12);
-      shake = Math.max(shake, e.big ? 0.45 : 0.16); freeze = e.big ? 0.09 : 0.035;
+      shake = Math.max(shake, e.big ? 0.45 : 0.16 + 0.07 * e.heat); freeze = e.big ? 0.09 : 0.035 + 0.01 * e.heat;
       if (e.big) wave(e.x, e.z, 2.4, 0xffffff, 0.3);
       say(e.big ? 'bigHit' : 'bonk'); break;
-    case 'shove': burst(e.x, 0.7, e.z, 0xffffff, 6, 3.5, 0.12); shake = Math.max(shake, 0.06); say('bonk'); break;
+    case 'shove': {
+      const punch = e.by === 'boulder'; // a punch knocks up a few chips, stops the picture for a blink and flashes whoever it hit
+      burst(e.x, 0.7, e.z, 0xffffff, 6, 3.5, 0.12);
+      if (punch) { burst(e.x, 1, e.z, 0xffd35c, 9, 5, 0.17); wave(e.x, e.z, 1.9, 0xfff1d0, 0.3); freeze = Math.max(freeze, 0.06); team[e.side].flash = 0.6; }
+      shake = Math.max(shake, punch ? 0.18 : 0.06); say(punch ? 'punch' : 'bonk'); break;
+    }
     case 'windup': wave(e.x, e.z, 2, col, 0.45, true); say(sim.f[e.side].kind === 'ember' ? 'growl' : 'windup'); break;
     case 'fire': say('fire'); break;
     case 'roll': say('roll'); break;
@@ -250,6 +273,10 @@ function handle(e) {
     case 'dodge': burst(e.x, 0.2, e.z, 0xffffff, 8, 3); say('dodge'); break;
     case 'pop': v.set(e.x, 0.8, e.z); sparks.throw(v, 14, { spread: 3.2, size: 0.13, life: 0.5, wide: 0.2 }); sparks.throw(v, 3, { spread: 0.6, size: 0.6, life: 0.7, smoke: true, wide: 0.15 }); break;
     case 'burn': burst(e.x, 0.8, e.z, 0xe05cff, 6, 3); team[e.side].flash = 0.5; break;
+    case 'fan': wave(e.x, e.z, 3.6, 0xffd9a0, 0.35); shake = Math.max(shake, 0.35); say('erupt'); break;
+    case 'shard': burst(e.x, 0.15, e.z, EARTH[0], 2, 3.5, 0.1); burst(e.x, 0.15, e.z, EARTH[1], 1, 3.5, 0.08); burst(e.x, 0.4, e.z, 0xffcf7a, 2, 4, 0.07); break;
+    case 'wilt': burst(e.x, 0.5, e.z, EARTH[2], 4, 1.4, 0.07); burst(e.x, 0.2, e.z, EARTH[1], 3, 1.6, 0.09); break;
+    case 'sting': burst(e.x, 0.4, e.z, 0xffc648, 7, 3.5, 0.12); team[e.side].flash = 0.5; say('sting'); break;
     case 'danger': shout('Stay inside!'); say('danger'); break;
     case 'gem': wave(e.x, e.z, 3, 0xffffff, 0.6, true); say('gemDrop'); break;
     case 'charge': RAINBOW.forEach((c) => burst(e.x, 1.1, e.z, c, 7, 6)); wave(e.x, e.z, 3, 0xffffff, 0.45); say('gemTake'); break;
@@ -302,10 +329,12 @@ const held = new Set();
 addEventListener('keydown', (e) => { if (KEYS[e.code] && !e.ctrlKey && !e.metaKey) { held.add(e.code); if (mode !== 'title' && mode !== 'pick' && mode !== 'end') e.preventDefault(); } });
 addEventListener('keyup', (e) => held.delete(e.code));
 addEventListener('blur', () => held.clear());
+document.addEventListener('visibilitychange', () => held.clear());
+// The right-click menu swallows the letting-go of a key, which would leave the animal walking by itself.
+addEventListener('contextmenu', (e) => { if (sim) e.preventDefault(); });
 function walk() {
   let x = 0, z = 0;
-  for (const k of held) { x += KEYS[k][0]; z += KEYS[k][1]; }
-  x = Math.sign(x); z = Math.sign(z);
+  for (const k of held) { x = KEYS[k][0] || x; z = KEYS[k][1] || z; } // the newest key wins, so pressing D before letting go of A turns at once
   sim.move(x, z);
 }
 addEventListener('keydown', (e) => {
@@ -338,6 +367,7 @@ function tick(real) {
   if (freeze > 0) { freeze -= real; dt = 0; }
   if (slow > 0) { slow -= real; dt *= 0.3; }
 
+  crystals.draw(sim ? sim.shards : [], t);
   if (mode === 'pick' || mode === 'title') {
     const narrow = camera.aspect < 1, gap = narrow ? 2.5 : 3;
     line.forEach((c, i) => {
@@ -392,7 +422,7 @@ function tick(real) {
       trail.position.set(at.x + dx / 2, 0.07, at.z + dz / 2); trail.rotation.y = Math.atan2(dx, dz); trail.scale.set(0.14, 1, Math.max(0.01, far - 1.7));
     }
     arena.setRing(sim.ring / GROW, sim.danger);
-    sim.f.forEach((f, i) => brew(team[i], f, dt));
+    sim.f.forEach((f, i) => { brew(team[i], f, dt); regrow(team[i], f, dt); });
     sync(sim.shots, makeFireball, (m, s) => {
       // A fireball leaves from the wolf's open mouth, small, then swells and settles onto its path.
       const x = s.x + s.vx * (between - 1) / 60, z = s.z + s.vz * (between - 1) / 60, u = m.userData;
@@ -403,8 +433,9 @@ function tick(real) {
       const left = Math.exp(-u.age * 7);
       v.copy(m.position);
       m.position.set(x + u.from.x * left, 0.77 + u.from.y * left, z + u.from.z * left);
+      u.heat = (u.heat || 0) + (s.heat - (u.heat || 0)) * (1 - Math.exp(-14 * dt)); // swells when the one ahead of it hits
       if (u.age === 0) u.way.set(s.vx, 0, s.vz).normalize(); else if (v.distanceToSquared(m.position) > 1e-5) u.way.copy(m.position).sub(v).normalize();
-      u.shape(FIRE * (sim.f[s.side].big ? 1.45 : 1) * (SMALL + (1 - SMALL) * THREE.MathUtils.smoothstep(u.age, 0, 0.45)), 0.6 + 3.4 * (1 - Math.exp(-u.age * 9)));
+      u.shape(FIRE * (s.big ? 1.45 : 1) * (1 + 0.28 * u.heat) * (SMALL + (1 - SMALL) * THREE.MathUtils.smoothstep(u.age, 0, 0.45)), 0.6 + 3.4 * (1 - Math.exp(-u.age * 9)));
       if (dt > 0 && u.age > 0.04) {
         sparks.throw(v.copy(m.position).addScaledVector(u.way, -0.35), 2, { push: pushed.copy(u.way).multiplyScalar(3), spread: 1.3, size: 0.1, life: 0.45, wide: 0.16 });
         if (frame % 5 === 0) sparks.throw(v.addScaledVector(u.way, -0.7), 1, { spread: 0.3, size: 0.42, life: 0.5, smoke: true });
@@ -448,7 +479,7 @@ function tick(real) {
   puffs.instanceMatrix.needsUpdate = puffs.instanceColor.needsUpdate = true;
   for (let i = waves.length - 1; i >= 0; i--) {
     const w = waves[i], p = (w.t += dt) / w.life;
-    if (p >= 1) { scene.remove(w.m); w.m.material.dispose(); waves.splice(i, 1); continue; }
+    if (p >= 1) { scene.remove(w.m); rings.push(w.m); waves.splice(i, 1); continue; }
     w.m.scale.setScalar(w.size * (w.shrink ? 1.05 - p * 0.55 : 0.2 + p * 0.8));
     w.m.material.opacity = w.shrink ? 0.4 + p * 0.5 : 1 - p;
   }
@@ -466,6 +497,11 @@ function loop(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now; tick(dt); requestAnimationFrame(loop);
 }
+// Get everything that first appears mid-fight ready now, so nothing has to be prepared during a fight.
+const early = [makeSnack(), makeGem(), makeFireball()];
+crystals.draw([{ id: 1, x: 0, z: 0, way: 0, t: 1 }, { id: 2, x: 0, z: 0, way: 0, t: 2.6 }], 0);
+wave(0, 0, 0.01, 0xffffff, 0.01);
+scene.add(...early); renderer.compile(scene, camera); scene.remove(...early);
 toTitle();
 requestAnimationFrame(loop);
 

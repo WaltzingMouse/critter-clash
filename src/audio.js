@@ -208,6 +208,17 @@ const SOUNDS = {
     v.tone({ f: [560, 520], dur: 0.09, a: 0.01, g: 0.08 });
     v.noise({ f: 650, dur: 0.09, a: 0.01, g: 0.3 });
   },
+  // A rocky fist: a short, solid clunk.
+  punch: (v) => {
+    v.tone({ f: [230, 150], dur: 0.24, a: 0.008, g: 0.45 });
+    v.tone({ f: [410, 340], dur: 0.1, a: 0.006, g: 0.2 });
+    v.noise({ f: [900, 350], dur: 0.13, a: 0.006, g: 0.45 });
+  },
+  // A tiny glassy tick, for standing in Boulder's shards.
+  sting: (v) => {
+    v.tone({ f: [880, 830], dur: 0.12, a: 0.006, g: 0.16 });
+    v.noise({ f: [1400, 700], dur: 0.08, a: 0.005, g: 0.2 });
+  },
   // The same knock, deeper and longer.
   bigHit: (v) => {
     v.tone({ f: [130, 88], dur: 0.5, a: 0.016, g: 0.32 });
@@ -313,7 +324,7 @@ const SOUNDS = {
 const WOBBLE = { pick: 0.012, go: 0.006, win: 0.003, danger: 0.01 };
 // Evens the sounds out by measured loudness, so none sticks out above the rest.
 const LEVEL = {
-  hover: 0.61, pick: 0.79, go: 0.65, hop: 0.71, windup: 1.23, bonk: 0.83, bigHit: 0.78, fire: 0.93, growl: 0.36,
+  hover: 0.61, pick: 0.79, go: 0.65, hop: 0.71, windup: 1.23, bonk: 0.83, punch: 0.85, sting: 0.8, bigHit: 0.78, fire: 0.93, growl: 0.36,
   roll: 0.82, slide: 1.42, chomp: 0.75, dig: 1.84, erupt: 0.76, dodge: 1.73, snackDrop: 0.84, snackEat: 0.99,
   gemDrop: 0.82, gemTake: 0.73, super: 0.88, danger: 0.99, ko: 0.76, win: 0.86, lose: 0.86,
 };
