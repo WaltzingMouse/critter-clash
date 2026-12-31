@@ -1,5 +1,7 @@
 # Critter Clash
 
+[![The four critters of Critter Clash](thumbnail.jpg)](https://waltzingmouse.github.io/critter-clash/)
+
 A 3D critter battle game that runs in your browser.
 
 **[Play it here](https://waltzingmouse.github.io/critter-clash/)**
