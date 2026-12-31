@@ -10,7 +10,7 @@ Best played on a computer, with a keyboard or mouse, not yet designed with phone
 
 Pick your critter, then fight.
 
-- Move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>
+- Move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, or drag with the mouse
 - Use your move with <kbd>Space</kbd> (as Scratch, press it again underground to pop up)
 - Mangoes charge your move twice as fast for 3 seconds
 - Crystals supercharge you
